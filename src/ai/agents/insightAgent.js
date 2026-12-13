@@ -122,6 +122,30 @@ export async function writeInspiration({ user, kind, recent, config }) {
   };
 }
 
+/** Compact summary for the story writer: high-signal metrics without 31-day raw arrays. */
+function compactReviewForAi(review) {
+  const { byDay: _moneyDays, topExpenses = [], topMerchants = [], ...money } = review.money ?? {};
+  const { byDay: _foodDays, ...food } = review.food ?? {};
+  return {
+    month: review.month,
+    label: review.label,
+    isCurrent: review.isCurrent,
+    currency: review.currency,
+    daysCovered: review.daysCovered,
+    daysInMonth: review.daysInMonth,
+    money: {
+      ...money,
+      topExpenses: topExpenses.slice(0, 3),
+      topMerchants: topMerchants.slice(0, 3)
+    },
+    food,
+    investing: review.investing,
+    subscriptions: review.subscriptions,
+    agents: review.agents,
+    assistant: review.assistant
+  };
+}
+
 /** Words for the Month in review page. No web search: it is about the user's own month. */
 export async function writeReviewStory({ user, review, config }) {
   const story = await askJson({
@@ -131,11 +155,12 @@ export async function writeReviewStory({ user, review, config }) {
       currency: user.currency,
       isCurrent: review.isCurrent
     }),
-    user: `Month data:\n${JSON.stringify(review)}`,
+    user: `Month data:\n${JSON.stringify(compactReviewForAi(review))}`,
     schema: reviewStorySchema,
     temperature: 0.7,
-    // Gemini 2.5 spends hidden thinking tokens from this budget; 1600 cut the JSON off mid-reply.
-    maxTokens: 4096
+    // Keep the base ask compact so credit-metered routers (like OpenRouter) do
+    // not reject with 402; Gemini 2.5+ thinking models expand this in gemini.js.
+    maxTokens: 1200
   });
 
   return {

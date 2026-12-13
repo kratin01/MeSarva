@@ -325,17 +325,39 @@ export const inspirationSchema = z.object({
   source: sourceNumber
 });
 
+const clampedText = (max) =>
+  z
+    .string()
+    .nullish()
+    .transform((v) => String(v ?? '').trim().slice(0, max));
+
+const reviewHighlightSchema = z
+  .object({
+    title: clampedText(100),
+    text: clampedText(480),
+    detail: clampedText(480)
+  })
+  .transform((item) => ({
+    title: item.title,
+    text: item.text || item.detail
+  }));
+
 /** The insight agent's write-up for the Month in review page. */
 export const reviewStorySchema = z.object({
-  persona: z.string().trim().min(2).max(60),
-  headline: z.string().trim().min(1).max(300),
-  highlights: list(
-    z.object({
-      title: z.string().trim().min(1).max(80),
-      text: z.string().trim().min(1).max(400)
-    })
-  ).transform((items) => items.slice(0, 3)),
-  nudge: text(300)
+  persona: z
+    .string()
+    .trim()
+    .min(2)
+    .transform((v) => v.slice(0, 80)),
+  headline: z
+    .string()
+    .trim()
+    .min(1)
+    .transform((v) => v.slice(0, 360)),
+  highlights: list(reviewHighlightSchema).transform((items) =>
+    items.filter((item) => item.title && item.text).slice(0, 3)
+  ),
+  nudge: clampedText(360)
 });
 
 /**

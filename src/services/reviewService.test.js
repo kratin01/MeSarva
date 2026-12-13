@@ -200,7 +200,7 @@ test('a cut-off AI reply falls back to a story from the numbers, never cached', 
   });
 
   const story = await getReviewStory(user, '2026-09');
-  assert.equal(maxTokens, 4096);
+  assert.equal(maxTokens, 1200);
   assert.equal(story.source, 'rules');
   assert.match(story.notice, /could not write this up just now/);
   assert.equal(story.headline, 'You spent INR 340 across 2 transactions, 70% more than August.');
@@ -235,4 +235,71 @@ test('the numbers story picks a persona and nudge from what stands out', () => {
   assert.match(story.nudge, /You have used 132% of your INR 20,000 budget/);
   assert.deepEqual(story.highlights.map((item) => item.title), ['Your regular', 'Favourite food']);
   assert.doesNotMatch(JSON.stringify(story), /[\u2013\u2014]/);
+});
+
+test('month review includes daily/weekly rhythm, category shifts, top items, macros and month-scoped subscriptions', async () => {
+  const expenses = [
+    { amount: 1200, category: 'food', merchant: 'Swiggy', note: 'Weekend feast', date: at(3), source: 'chat' },
+    { amount: 300, category: 'food', merchant: 'Swiggy', note: 'Lunch', date: at(4), source: 'chat' },
+    { amount: 500, category: 'transport', merchant: 'Rapido', note: 'Airport cab', date: at(9), source: 'chat' }
+  ];
+  const meals = [
+    {
+      date: at(3),
+      mealType: 'lunch',
+      items: [{ name: 'Paneer' }, { name: 'Roti' }],
+      totals: { calories: 700, protein: 32, carbs: 65, fat: 24 }
+    },
+    {
+      date: at(3),
+      mealType: 'dinner',
+      items: [{ name: 'Roti' }, { name: 'Dal' }],
+      totals: { calories: 600, protein: 24, carbs: 80, fat: 14 }
+    }
+  ];
+  const investments = [
+    { amount: 2000, type: 'sip' },
+    { amount: 500, type: 'stocks' }
+  ];
+  const subscriptions = [
+    { name: 'Netflix', amount: 649, cycle: 'monthly', startedOn: new Date(2026, 5, 1), endedOn: null },
+    // Started in November, so it must not appear in October's review.
+    { name: 'Future Club', amount: 1500, cycle: 'monthly', startedOn: new Date(2026, 10, 1), endedOn: null }
+  ];
+
+  const listOf = (rows) => () => ({ select: () => ({ lean: async () => rows }) });
+  mock.method(models.Expense, 'find', listOf(expenses));
+  mock.method(models.Expense, 'aggregate', async () => [
+    { _id: 'food', amount: 1000 },
+    { _id: 'transport', amount: 1000 }
+  ]);
+  mock.method(models.Meal, 'find', listOf(meals));
+  mock.method(models.Investment, 'find', listOf(investments));
+  mock.method(models.Subscription, 'find', () => ({ lean: async () => subscriptions }));
+  mock.method(models.CustomAgent, 'find', () => ({ sort: () => ({ lean: async () => [] }) }));
+  mock.method(models.AgentRun, 'countDocuments', async () => 9);
+
+  const review = await getMonthReview(user, '2026-10', new Date(2026, 9, 10, 9));
+
+  assert.equal(review.daysInMonth, 31);
+  assert.equal(review.money.averageTransaction, 667);
+  assert.equal(review.money.projectedTotal, 6200);
+  assert.equal(review.money.byDay.length, 10);
+  assert.equal(review.money.byWeek.length, 2);
+  assert.equal(review.money.byWeek[0].amount, 1500);
+  assert.equal(review.money.byWeek[1].amount, 500);
+  assert.equal(review.money.topExpenses[0].label, 'Weekend feast');
+  assert.equal(review.money.topMerchants[0].merchant, 'Swiggy');
+  assert.equal(review.money.categories[0].previousAmount, 1000);
+  assert.equal(review.money.categories[0].changePct, 50);
+  assert.equal(review.money.categories[1].changePct, -50);
+  assert.equal(review.food.avgCarbs, 145);
+  assert.equal(review.food.avgFat, 38);
+  assert.equal(review.food.byMealType.length, 2);
+  assert.equal(review.food.topFoods[0].name, 'Roti');
+  assert.equal(review.investing.savingsRate, 56);
+  assert.equal(review.investing.byType[0].share, 80);
+  assert.equal(review.subscriptions.active, 1);
+  assert.equal(review.subscriptions.monthly, 649);
+  assert.equal(review.subscriptions.items[0].name, 'Netflix');
 });

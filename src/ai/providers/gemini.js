@@ -20,12 +20,16 @@ export function createGeminiProvider({ apiKey, baseUrl, model, label, audio, tim
         }))
       ];
 
+      const thinkingConfig = geminiThinkingConfig(model, maxTokens);
+      const outputTokens = geminiOutputBudget(model, maxTokens);
+
       const body = {
         systemInstruction: { parts: [{ text: system }] },
         contents: [{ role: 'user', parts }],
         generationConfig: {
           temperature,
-          maxOutputTokens: maxTokens,
+          maxOutputTokens: outputTokens,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
           ...(json ? { responseMimeType: 'application/json' } : {})
         }
       };
@@ -40,6 +44,7 @@ export function createGeminiProvider({ apiKey, baseUrl, model, label, audio, tim
       });
 
       return (data?.candidates?.[0]?.content?.parts ?? [])
+        .filter((part) => !part.thought)
         .map((part) => part.text ?? '')
         .join('');
     },
@@ -59,3 +64,21 @@ export function createGeminiProvider({ apiKey, baseUrl, model, label, audio, tim
 }
 
 const trimSlash = (url) => url.replace(/\/+$/, '');
+
+/** Gemini 2.5 Flash thinks by default and spends those tokens out of `maxOutputTokens`. */
+const isGemini25Flash = (model) => /^gemini-2\.5-flash(?!-lite)/i.test(String(model ?? ''));
+const isThinkingGemini = (model) =>
+  /^gemini-(2\.5|3|4|flash-latest|pro-latest)/i.test(String(model ?? ''));
+
+function geminiThinkingConfig(model, maxTokens) {
+  if (!isGemini25Flash(model)) return null;
+  // Tiny probes (like testConnection) need zero thinking; normal JSON/text calls
+  // get a bounded budget so thinking never starves the actual reply.
+  return { thinkingBudget: maxTokens <= 64 ? 0 : 1024 };
+}
+
+function geminiOutputBudget(model, maxTokens) {
+  if (!isThinkingGemini(model)) return maxTokens;
+  if (maxTokens <= 64) return isGemini25Flash(model) ? maxTokens : Math.max(maxTokens, 256);
+  return Math.min(8192, Math.max(maxTokens + 2048, 4096));
+}

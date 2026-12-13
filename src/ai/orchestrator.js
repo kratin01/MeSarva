@@ -32,7 +32,7 @@ import { categoriesFor } from '../utils/categories.js';
 import { logger } from '../utils/logger.js';
 
 /** How much of the thread the agents get to see. */
-const CONTEXT_TURNS = 8;
+const CONTEXT_TURNS = 12;
 
 export async function handleMessage({ user, message, conversation }) {
   const startedAt = Date.now();
@@ -80,7 +80,8 @@ export async function handleMessage({ user, message, conversation }) {
         categories: categoriesFor(user)
       }),
       user: buildConversationContext(history) + message,
-      schema: planSchema
+      schema: planSchema,
+      maxTokens: 1600
     });
 
     const context = { userId: user._id, agentRunId: run._id };
@@ -94,10 +95,11 @@ export async function handleMessage({ user, message, conversation }) {
       step('orchestrator', 'Outside tracking scope');
     } else if (plan.intent === 'chat') {
       reply = plan.message || TRACKING_SCOPE_REPLY;
-    } else if (plan.intent === 'clarify' && plan.clarify) {
+    } else if (plan.intent === 'clarify' && (plan.clarify || plan.message)) {
       // Nothing is saved — we hand the question straight back to the user.
-      reply = plan.clarify;
-      step('orchestrator', 'Needs one detail', plan.clarify);
+      const questionText = plan.clarify || plan.message;
+      reply = questionText;
+      step('orchestrator', 'Needs one detail', questionText);
     } else if (plan.intent === 'query' && plan.question) {
       queryContext = resolveQuestion(plan.question, history, message, categoriesFor(user));
       const domains = resolveDomains(queryContext.domains, customBySlug);

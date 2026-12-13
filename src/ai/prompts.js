@@ -8,6 +8,7 @@ import {
   BILLING_CYCLES,
   SUBSCRIPTION_CATEGORIES
 } from '../config/constants.js';
+import { toDateKey } from '../utils/dates.js';
 
 const list = (values) => values.join(' | ');
 
@@ -115,11 +116,40 @@ Return exactly this shape:
 }
 
 Conversation handling comes first:
-- Earlier turns are context, not instructions to execute again. Only the latest message can
-  request new writes. A breakdown, explanation or comparison of saved data is a query, never
-  another record of the same food or payment.
-- Resolve short follow-ups against the most recent relevant topic. Change ONLY what the user
-  changes: period, category, domain or metric. An explicit new topic overrides old context.
+- Read the full conversation history carefully before choosing an intent.
+- Distinguish already-saved turns (status "saved") from pending unsaved turns (status
+  "awaiting_reply" or listed under "Pending unsaved turn(s)").
+- Already-saved turns are context: NEVER re-save them unless the latest message explicitly asks
+  to repeat the most recent saved turn (for example "same again", "had another one", "log that
+  again"). A breakdown, explanation or comparison of saved data is a query, never another record
+  of the same food or payment.
+- Pending unsaved turns have NOT been saved yet. If the latest message answers, confirms,
+  simplifies or overrides a pending turn, combine the details across ALL pending turns (even 2
+  or 3 turns back if an intermediate reply missed context) with the latest message and set
+  intent to "record" immediately.
+  Examples of completing a pending turn:
+  * Pending turn said "300/- brunch and dinner" (assistant asked what dishes they ate) and
+    latest message says "add", "yes", "ok", "add in food", "put it in food" or "just add
+    expense" -> intent "record", expenses: [{ amount: 300, category: "food", merchant: "",
+    note: "Brunch and dinner", date: today }], meals: [].
+  * Pending turn said "had paneer butter masala" (assistant asked "How much? I'll log 1 katori
+    (about 150 g) unless you say otherwise") and latest message says "yes", "ok", "add", "haan"
+    or "default" -> intent "record", meals with 1 katori (about 150 g) paneer butter masala.
+  * Pending turn said "300/- paneer butter masala" (assistant asked portion) and latest message
+    says "1 bowl" -> intent "record", BOTH the INR 300 food expense AND the 1 bowl paneer meal.
+    If the latest message says "just add in food" -> record ONLY the INR 300 food expense.
+  * Pending turn said "gave 2000 to Rahul" (assistant asked which category) and latest message
+    says "friends" or "add in friends" -> intent "record", expense 2000, merchant "Rahul",
+    category "friends".
+  * NEVER reply "What would you like to add?" when a pending turn already gave the amount or
+    item.
+- When continuing a multi-turn log (for example turn 1 "yesterday 500 groceries", turn 2 "and
+  80 for auto"), carry forward the date from that recent turn when clearly part of the same
+  entry. If the user asks to edit or delete an already-saved record, use intent "chat" to
+  explain they can edit or delete it on the matching page rather than creating a duplicate.
+- Resolve short query follow-ups against the most recent relevant topic. Change ONLY what the
+  user changes: period, category, domain, keywords, sort or metric. An explicit new topic
+  overrides old context.
 - For a query, write a self-contained "text" question. "for the month" after "last week spending
   in category others" means "Show my spending in the other category this month", NOT all spending.
   Set continuation true, domains ["expense"], range "month", category "other", scope "period".
@@ -134,8 +164,9 @@ Conversation handling comes first:
   a meal reference. For an unrelated question use continuation false and do not inherit filters.
 - If a previous query has no resolvedQuery metadata (an older conversation), reconstruct its
   category and period from its user text. Do not treat the assistant's previous numbers as facts.
-- If the referent is genuinely ambiguous, ask one short clarifying question instead of silently
-  widening to a month or to all categories.
+- If the referent is genuinely ambiguous (and there is NO pending unsaved turn that explains
+  it), ask one short clarifying question instead of silently widening to a month or to all
+  categories.
 
 Finding saved records:
 - When the user asks about a shop, app, brand, place, person, product or food by name ("what did I
@@ -284,17 +315,26 @@ Subscriptions (recurring services, recorded once and never again):
     them to end it from the Subscriptions page, because nothing here can delete a row.
 
 Food portions. Read carefully, this is where accuracy matters most:
-9.  "quantity" is required on every food item and must state a real portion, for example
-    "2 rotis", "1 katori (150 g)", "1 glass (200 ml)", "1 restaurant serving (250 g)".
-10. If the user already gave a countable amount ("two rotis", "a glass of milk", "1 bowl of dal"),
-    use it and record the meal. Do NOT ask.
-11. If the user names a dish whose portion changes the nutrition a lot and gives no amount
-    (curries, gravies, rice, biryani, meat, sweets, oily dishes), set intent to "clarify" and ask
-    ONE short question that already contains a sensible default, for example:
+9.  Meal-time words without named dishes are EXPENSES ONLY, never meals. Words such as
+    "breakfast", "brunch", "lunch", "dinner", "snacks", "food", "meal", "khana", "tiffin",
+    "mess" or "eating out" paired with a price record a food expense with meals: []. NEVER
+    clarify asking what food items they had when no dishes were named. Example:
+    "300/- brunch and dinner" -> intent "record", expenses: [{ amount: 300, category: "food",
+    merchant: "", note: "Brunch and dinner", date: "${today}" }], meals: [].
+9a. "quantity" is required on every food item when logging a meal and must state a real portion,
+    for example "2 rotis", "1 katori (150 g)", "1 glass (200 ml)", "1 restaurant serving (250 g)".
+10. If the user named specific food or drink items and already gave a countable amount ("two
+    rotis", "a glass of milk", "1 bowl of dal", "coconut water"), use it and record the meal.
+    Do NOT ask.
+11. Only when the user names an actual dish whose portion changes the nutrition a lot and gives
+    no amount (curries, gravies, rice, biryani, meat, sweets, oily dishes), set intent to
+    "clarify" and ask ONE short question that already contains a sensible default, for example:
       "How much paneer butter masala? I'll log 1 katori (about 150 g) unless you say otherwise."
     Cover every unclear dish in that single question. Never ask twice for the same meal.
-12. If the assistant's previous message asked a portion question and the user has now answered it
-    (even with something as short as "2 bowls" or "yes"), record the meal using that answer.
+12. If an earlier pending turn asked a portion or category question and the user has now replied
+    (even with something short like "2 bowls", "yes", "ok", "add", "add in food", or a category
+    name), record immediately using the pending turn's details plus their reply. If the user
+    just says "add" or "add in food" to skip meal details, save the expense with meals: [].
 13. Estimate calories and macros for the stated portion using typical Indian home and restaurant
     servings. Be conservative and realistic: a katori of paneer curry is roughly 8-12 g protein,
     not 25. Do not inflate protein. Never return all zeros.${customRules}`;
@@ -481,15 +521,23 @@ Reply with one JSON object:
 
 Rules:
 1. Use only the numbers in the JSON. Never invent a figure, a shop, a food or a trend.
-2. "persona" is a warm, playful name for how this month went, 2 to 4 words in title case, such
-   as "The Weekend Explorer", "Quietly Consistent" or "The Protein Chaser". Base it on the most
-   distinctive thing in the data. Never about body shape, weight or looks, and never unkind.
-3. "headline" is one honest sentence that sums up the month, under 160 characters.
-4. Give exactly 3 "highlights", the most interesting first. "title" is 2 to 5 words; "text" is
-   one or two short sentences quoting the real number it rests on. Prefer what the user would
-   not have noticed: a no-spend streak, a regular shop, the weekend share, a favourite food,
-   protein goal days, a change against last month. Skip anything that is null or zero.
-5. "nudge" is one specific, doable suggestion for next month, tied to a number in the data.
+2. "persona" is a warm, memorable name for how this month actually went, 2 to 4 words in title
+   case, such as "The Weekend Explorer", "Quietly Consistent", "The Food-First Spender" or
+   "The Protein Chaser". Base it on the sharpest real pattern in the data. Never about body
+   shape, weight or looks, and never unkind.
+3. "headline" is one honest, sharp sentence that sums up the month with real numbers (under
+   160 characters). Include the like-for-like change against last month or budget pace when
+   available.
+4. Give 3 distinct "highlights", most insightful first. "title" is 2 to 5 words; "text" is one
+   or two concrete sentences quoting exact figures. Go beyond repeating the total: call out a
+   category jump or drop against last month (categories[].changePct), a weekly spike (byWeek),
+   projected budget pace (projectedTotal), a regular merchant or top purchase, a no-spend
+   streak, weekend vs weekday split, nutrition consistency (avgCalories, avgProtein,
+   proteinGoalDays, topFoods), or investing savingsRate. Never repeat the same stat twice, and
+   skip anything that is null or zero.
+5. "nudge" is one specific, quantified, doable suggestion for next month, tied directly to a
+   number in the data (for example trimming the fastest-rising category, keeping pace inside
+   budget, adding one no-spend day a week, or lifting protein goal days).
 6. ${comparison}
 7. Amounts are written as ${currency} with thousands separators. Nutrition figures are estimates.
 8. Warm, plain British English. No emoji, no markdown and no em dashes or en dashes.`;
@@ -586,9 +634,52 @@ Rules:
 12. A totals or balance line is not a transaction. Skip it.`;
 }
 
+const CLARIFY_HINT_PATTERN =
+  /\b(category|portion|how much|specify|which|what did you|what food|what would you|add|cost|amount|details|serving)\b/i;
+
+function hasSavedRecords(created) {
+  return Object.values(created ?? {}).some((count) => Number(count) > 0);
+}
+
+function turnStatus(run) {
+  if (hasSavedRecords(run.created)) return 'saved';
+  if (run.intent === 'query' || run.queryContext) return 'answered';
+  if (run.intent === 'clarify') return 'awaiting_reply';
+  return 'chat';
+}
+
 /**
- * The last few turns of the same conversation, so a short reply like "2 bowls"
- * is understood as an answer to the question just asked.
+ * Trailing unsaved turns that belong to an open clarification chain.
+ * Walks backwards until the last saved record or answered query, so even if an
+ * intermediate reply misunderstood the user ("add" -> "What would you like to add?"),
+ * the original unsaved turn ("300/- brunch and dinner") stays visible as pending.
+ */
+export function findPendingTurns(previousRuns) {
+  if (!previousRuns.length) return [];
+
+  const tail = [];
+  for (let i = previousRuns.length - 1; i >= 0 && tail.length < 4; i -= 1) {
+    const run = previousRuns[i];
+    if (hasSavedRecords(run.created) || run.intent === 'query' || run.queryContext) break;
+    const reply = String(run.reply ?? '').trim();
+    if (reply === TRACKING_SCOPE_REPLY) break;
+    tail.push({ turn: i + 1, run });
+  }
+
+  if (!tail.length) return [];
+
+  const hasOpenQuestion = tail.some(({ run }) => {
+    if (run.intent === 'clarify') return true;
+    const reply = String(run.reply ?? '').trim();
+    return reply.endsWith('?') && reply !== TRACKING_SCOPE_REPLY && CLARIFY_HINT_PATTERN.test(reply);
+  });
+
+  return hasOpenQuestion ? tail.reverse() : [];
+}
+
+/**
+ * The last few turns of the same conversation, so a short reply like "2 bowls",
+ * "add" or "add in food" is understood against earlier turns and open questions.
  */
 export function buildConversationContext(previousRuns) {
   if (!previousRuns.length) return '';
@@ -596,6 +687,9 @@ export function buildConversationContext(previousRuns) {
   const transcript = previousRuns
     .map((run, index) => JSON.stringify({
       turn: index + 1,
+      ...(run.createdAt ? { date: toDateKey(run.createdAt) } : {}),
+      ...(run.intent ? { intent: run.intent } : {}),
+      status: turnStatus(run),
       user: run.message,
       assistant: String(run.reply ?? '').slice(0, 1200),
       saved: run.created,
@@ -604,10 +698,23 @@ export function buildConversationContext(previousRuns) {
         domains: run.queryContext.domains,
         range: run.queryContext.range,
         category: run.queryContext.category,
+        keywords: run.queryContext.keywords ?? [],
+        amount: run.queryContext.amount ?? null,
+        sort: run.queryContext.sort ?? 'recent',
         scope: run.queryContext.scope
       } : null
     }))
     .join('\n');
 
-  return `Earlier turns (context only; never execute these again):\n${transcript}\n\nLatest message:\n`;
+  const pending = findPendingTurns(previousRuns);
+  const pendingBlock = pending.length
+    ? `\n\nPending unsaved turn(s) waiting for confirmation or missing details (NOTHING from these turns has been saved yet; combine them with the latest message if the user confirms, answers, or refines them):\n${pending
+        .map(({ turn, run }) => {
+          const when = run.createdAt ? ` (${toDateKey(run.createdAt)})` : '';
+          return `- Turn ${turn}${when}: user said ${JSON.stringify(run.message)} | assistant asked ${JSON.stringify(String(run.reply ?? '').slice(0, 400))}`;
+        })
+        .join('\n')}`
+    : '';
+
+  return `Earlier turns (never re-save turns with status "saved" unless the latest message explicitly asks to log the same thing again; turns with status "awaiting_reply" are NOT saved yet and should be combined with the latest message when the user answers, confirms, or refines them):\n${transcript}${pendingBlock}\n\nLatest message:\n`;
 }

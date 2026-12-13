@@ -2,8 +2,17 @@ import assert from 'node:assert/strict';
 import { afterEach, mock, test } from 'node:test';
 import { Expense } from '../models/Expense.js';
 import { resolveQuestion } from './queryContext.js';
-import { planSchema, questionSchema } from './schemas.js';
-import { buildConversationContext, buildPlannerPrompt, buildAnalystPrompt, buildTipsPrompt, TRACKING_SCOPE_REPLY } from './prompts.js';
+import { planSchema, questionSchema, reviewStorySchema } from './schemas.js';
+import {
+  buildConversationContext,
+  buildPlannerPrompt,
+  buildAnalystPrompt,
+  buildTipsPrompt,
+  findPendingTurns,
+  TRACKING_SCOPE_REPLY
+} from './prompts.js';
+import { createGeminiProvider } from './providers/gemini.js';
+import { postJson } from './providers/http.js';
 import { AgentRun } from '../models/AgentRun.js';
 import { Meal } from '../models/Meal.js';
 import { AiSetting } from '../models/AiSetting.js';
@@ -339,4 +348,165 @@ test('out-of-scope and help responses cannot execute stray drafts or disclose mo
   assert.equal(help.reply, message);
   assert.ok(Object.values(help.created).every((count) => count === 0));
   assert.equal(calls, 4);
+});
+
+test('pending unsaved clarify turns stay surfaced across multiple follow-ups and clear once saved', () => {
+  const runs = [
+    {
+      intent: 'record',
+      message: '30/- coconut water',
+      reply: 'Saved INR 30 for Coconut water under food.',
+      created: { expenses: 1, meals: 1, investments: 0, subscriptions: 0, custom: 0 },
+      createdAt: new Date(2026, 11, 13, 16, 4)
+    },
+    {
+      intent: 'clarify',
+      message: '300/- brunch and dinner',
+      reply: 'Could you specify what food items you had for brunch and dinner?',
+      created: { expenses: 0, meals: 0, investments: 0, subscriptions: 0, custom: 0 },
+      createdAt: new Date(2026, 11, 13, 18, 16)
+    },
+    {
+      intent: 'chat',
+      message: 'add',
+      reply: 'Could you tell me what you would like to add?',
+      created: { expenses: 0, meals: 0, investments: 0, subscriptions: 0, custom: 0 },
+      createdAt: new Date(2026, 11, 13, 18, 16)
+    }
+  ];
+
+  const pending = findPendingTurns(runs);
+  assert.deepEqual(pending.map((p) => p.turn), [2, 3]);
+
+  const context = buildConversationContext(runs);
+  assert.match(context, /"status":"saved"/);
+  assert.match(context, /"status":"awaiting_reply"/);
+  assert.match(context, /"date":"2026-12-13"/);
+  assert.match(context, /Pending unsaved turn\(s\)/);
+  assert.match(context, /Turn 2 \(2026-12-13\): user said "300\/- brunch and dinner"/);
+  assert.match(context, /Turn 3 \(2026-12-13\): user said "add"/);
+
+  // Once saved, nothing remains pending.
+  const resolved = [
+    ...runs,
+    {
+      intent: 'record',
+      message: 'add in food',
+      reply: 'Saved INR 300 for Brunch and dinner under food.',
+      created: { expenses: 1, meals: 0, investments: 0, subscriptions: 0, custom: 0 }
+    }
+  ];
+  assert.deepEqual(findPendingTurns(resolved), []);
+  assert.doesNotMatch(buildConversationContext(resolved), /Pending unsaved turn/);
+
+  // Scope redirects and ordinary greetings must not be flagged as pending writes.
+  assert.deepEqual(
+    findPendingTurns([{ intent: 'chat', message: 'who is PM?', reply: TRACKING_SCOPE_REPLY }]),
+    []
+  );
+  assert.deepEqual(
+    findPendingTurns([{ intent: 'chat', message: 'hi', reply: 'Hello! How can I help you today?' }]),
+    []
+  );
+
+  // Search metadata (keywords, amount, sort) is preserved in conversation context.
+  const searched = [{
+    intent: 'query',
+    message: 'biggest amazon orders',
+    reply: 'Found 2 orders.',
+    queryContext: {
+      text: 'Biggest Amazon orders',
+      domains: ['expense'],
+      range: 'all',
+      category: null,
+      keywords: ['amazon'],
+      amount: 1500,
+      sort: 'largest',
+      scope: 'period'
+    }
+  }];
+  const searchContext = buildConversationContext(searched);
+  assert.match(searchContext, /"keywords":\["amazon"\]/);
+  assert.match(searchContext, /"amount":1500/);
+  assert.match(searchContext, /"sort":"largest"/);
+
+  const planner = buildPlannerPrompt({ today: '2026-12-13', currency: 'INR' });
+  assert.match(planner, /Meal-time words without named dishes are EXPENSES ONLY/);
+  assert.match(planner, /Pending unsaved turns have NOT been saved yet/);
+});
+
+test('gemini adapter caps thinking on 2.5-flash, skips thought parts, and http times out stalled bodies', async () => {
+  const seen = [];
+  mock.method(globalThis, 'fetch', async (_url, request) => {
+    seen.push(JSON.parse(request.body));
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({
+        candidates: [{
+          content: {
+            parts: [
+              { thought: true, text: 'internal reasoning that must not appear' },
+              { text: '{"ok":true}' }
+            ]
+          }
+        }]
+      })
+    };
+  });
+
+  const flash25 = createGeminiProvider({
+    apiKey: 'k',
+    baseUrl: 'https://example.test/v1beta',
+    model: 'gemini-2.5-flash',
+    label: 'Google Gemini',
+    timeoutMs: 5000
+  });
+  const reply = await flash25.complete({ system: 'sys', user: 'hi', json: true, temperature: 0.2, maxTokens: 1600 });
+  assert.equal(reply, '{"ok":true}');
+  assert.deepEqual(seen[0].generationConfig.thinkingConfig, { thinkingBudget: 1024 });
+  assert.equal(seen[0].generationConfig.maxOutputTokens, 4096);
+
+  await flash25.complete({ system: 'sys', user: 'Say OK', json: false, temperature: 0, maxTokens: 16 });
+  assert.deepEqual(seen[1].generationConfig.thinkingConfig, { thinkingBudget: 0 });
+
+  const flash20 = createGeminiProvider({
+    apiKey: 'k',
+    baseUrl: 'https://example.test/v1beta',
+    model: 'gemini-2.0-flash',
+    label: 'Google Gemini',
+    timeoutMs: 5000
+  });
+  await flash20.complete({ system: 'sys', user: 'hi', json: true, temperature: 0.2, maxTokens: 1600 });
+  assert.equal(seen[2].generationConfig.thinkingConfig, undefined);
+  assert.equal(seen[2].generationConfig.maxOutputTokens, 1600);
+
+  // A body read that stalls after headers must still hit the timeout.
+  mock.method(globalThis, 'fetch', async (_url, { signal }) => ({
+    ok: true,
+    status: 200,
+    text: () => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => {
+        const err = new Error('aborted');
+        err.name = 'AbortError';
+        reject(err);
+      });
+    })
+  }));
+  await assert.rejects(
+    () => postJson('https://example.test/slow', { headers: {}, body: {}, timeoutMs: 25, providerLabel: 'TestAI' }),
+    /TestAI timed out/
+  );
+
+  // reviewStorySchema trims overlong strings and accepts `detail` fallback instead of rejecting.
+  const parsed = reviewStorySchema.parse({
+    persona: '  ' + 'A'.repeat(90) + '  ',
+    headline: 'B'.repeat(400),
+    highlights: [{ title: 'Spending pace', detail: 'Food rose 20%.' }, { title: '', text: 'ignored' }],
+    nudge: 'C'.repeat(400)
+  });
+  assert.equal(parsed.persona.length, 80);
+  assert.equal(parsed.headline.length, 360);
+  assert.deepEqual(parsed.highlights, [{ title: 'Spending pace', text: 'Food rose 20%.' }]);
+  assert.equal(parsed.nudge.length, 360);
 });

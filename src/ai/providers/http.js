@@ -14,6 +14,7 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
   const timer = setTimeout(() => controller.abort(), timeoutMs);
 
   let response;
+  let text;
   try {
     response = await fetch(url, {
       method,
@@ -21,6 +22,9 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
       body: body === undefined ? undefined : JSON.stringify(body),
       signal: controller.signal
     });
+    // Keep the timer active while reading the body too: some routers send
+    // headers immediately and queue the completion for minutes.
+    text = await response.text();
   } catch (err) {
     if (err.name === 'AbortError') {
       throw ApiError.unavailable(`${providerLabel} timed out. Try again in a moment.`);
@@ -29,8 +33,6 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
   } finally {
     clearTimeout(timer);
   }
-
-  const text = await response.text();
 
   if (!response.ok) {
     const error = ApiError.unavailable(
@@ -53,6 +55,9 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
 function explain(status, providerLabel) {
   if (status === 429) {
     return `${providerLabel} is rate limiting you. Free tiers allow only a few requests a minute, so wait a moment and try again.`;
+  }
+  if (status === 402) {
+    return `${providerLabel} does not have enough credits for this request. Check your provider balance in Settings.`;
   }
   if (status === 401 || status === 403) {
     return `${providerLabel} rejected your API key. Check it in Settings.`;
