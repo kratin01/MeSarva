@@ -59,11 +59,14 @@ Needs **Node.js 22 or newer** and a MongoDB connection string.
 
 ```bash
 npm install
-cp .env.example .env     # fill in MONGODB_URI, JWT_SECRET and an AI key
+cp .env.example .env     # new installations only, set MONGODB_URI, JWT_SECRET and DATA_ENCRYPTION_KEY
 npm run dev
 ```
 
 Listens on `http://localhost:5000`. Run the web app separately and it forwards `/api` here.
+
+Read [Private storage and recovery](STORAGE.md) before starting against an existing database.
+Use the same data key on every API instance that shares that database.
 
 | Command | Purpose |
 | --- | --- |
@@ -84,6 +87,7 @@ message rather than failing quietly later. The full list with comments is in
 | `MONGODB_URI` | **Required.** |
 | `JWT_SECRET` | **Required.** Any long random string. |
 | `ENCRYPTION_KEY` | Encrypts AI keys saved in Settings. Set it, or rotating `JWT_SECRET` breaks every saved key. |
+| `DATA_ENCRYPTION_KEY` | Required independent 32-byte key encoded as 64 hex digits. Protect its recovery copy. |
 | `NODE_ENV` | `production` in production, otherwise internal errors get sent to users. |
 | `CLIENT_ORIGIN` | Exact origins allowed by CORS, comma separated, no trailing slash. |
 | `TRUST_PROXY` | How many proxies sit in front. `1` for nginx alone, `2` behind Cloudflare. Set it too low and every visitor shares one rate limit. |

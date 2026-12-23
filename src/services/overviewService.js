@@ -50,7 +50,7 @@ export async function getInsights(user, period, { fresh = false } = {}) {
     await DailyBrief.updateOne({ user: user._id, slot }, { $set: { day, content } }, { upsert: true });
     return content;
   } catch (error) {
-    logger.warn(`overview insights fell back to rules · ${error.message}`);
+    logger.warn('Overview insights fell back to rules');
     return fallback('The insight agent could not answer just now, so these are quick checks.');
   }
 }

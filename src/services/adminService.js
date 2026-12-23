@@ -93,7 +93,7 @@ export async function getAdminOverview({ days = 30, limit, offset = 0, sort = 'a
     perDay(AgentRun, since),
     AgentRun.aggregate([
       { $match: failedRuns },
-      { $group: { _id: '$error', count: { $sum: 1 }, last: { $max: '$createdAt' } } },
+      { $group: { _id: '$failureGroup', count: { $sum: 1 }, last: { $max: '$createdAt' } } },
       { $sort: { count: -1 } },
       { $limit: 8 }
     ]),

@@ -33,7 +33,7 @@ export function errorHandler(err, _req, res, _next) {
 
   // `expected` marks an ApiError we raised on purpose — no stack trace needed.
   if (status >= 500 && !err.expected) {
-    logger.error(err.stack ?? err.message);
+    logger.error('Unexpected request failure', err.name, status);
     if (env.isProd) {
       message = 'Something went wrong';
       details = undefined;

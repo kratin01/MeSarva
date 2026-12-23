@@ -8,7 +8,7 @@
  * It also means the shared key can be changed from the Admin page instead of
  * editing `.env` and restarting the server.
  */
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 
 const globalAiSettingSchema = new mongoose.Schema(
   {

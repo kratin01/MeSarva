@@ -15,8 +15,7 @@ import { logger } from '../utils/logger.js';
 async function fix() {
   await connectDatabase();
 
-  const cleared = await User.updateMany({ googleId: null }, { $unset: { googleId: '' } });
-  logger.info(`Cleared googleId on ${cleared.modifiedCount} account(s)`);
+  // Encrypted user headers omit the lookup token for both null and absent IDs.
 
   const indexes = await User.collection.indexes();
   const stale = indexes.find((ix) => ix.name === 'googleId_1' && !ix.partialFilterExpression);

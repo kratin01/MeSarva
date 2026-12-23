@@ -208,7 +208,7 @@ export async function handleMessage({ user, message, conversation }) {
 
     return run.toObject();
   } catch (error) {
-    logger.error('orchestrator failed', error.message);
+    logger.error('orchestrator failed', error.name);
     step('orchestrator', 'Failed', error.message, 'failed');
 
     run.set({

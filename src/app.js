@@ -32,7 +32,8 @@ export function createApp() {
   );
   app.use(compression());
   app.use(express.json({ limit: '256kb' }));
-  app.use(morgan(env.isProd ? 'combined' : 'dev'));
+  // URLs can include category names, custom tracker slugs and date filters.
+  app.use(morgan(':method :status :response-time ms'));
 
   app.use('/api', apiLimiter, routes);
 

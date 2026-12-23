@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 import { MEAL_TYPES, SOURCES } from '../config/constants.js';
 
 /** One dish inside a meal. Nutrition numbers are AI estimates, never exact. */

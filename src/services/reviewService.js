@@ -453,7 +453,7 @@ async function writeStory(user, month, now, fresh) {
   try {
     story = await writeReviewStory({ user, review, config });
   } catch (error) {
-    logger.warn(`month review story fell back to numbers · ${error.message}`);
+    logger.warn('Month review story fell back to numbers');
     // A forced rewrite keeps whatever is on screen rather than swapping in the plain version.
     if (fresh) throw ApiError.unavailable('The insight agent could not write it again just now. Try again in a minute.');
     return fromNumbers('The insight agent could not write this up just now, so it comes straight from your numbers.');

@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 
 /**
  * What the insight agent last wrote for one Overview slot, so opening the

@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 
 /**
  * One row per user: which AI provider their agents use, and their key.

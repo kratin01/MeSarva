@@ -12,6 +12,9 @@
     "dev": "node --watch src/index.js",
     "start": "node src/index.js",
     "test": "node --test",
+    "test:storage": "node checks/storage.mjs",
+    "storage": "node src/scripts/storage.js",
+    "investigate": "node src/scripts/investigate.js",
     "seed": "node src/scripts/seed.js",
     "migrate:conversations": "node src/scripts/migrateConversations.js",
     "migrate:google-index": "node src/scripts/fixGoogleIdIndex.js"
@@ -27,10 +30,14 @@
     "google-auth-library": "^9.14.2",
     "helmet": "^7.1.0",
     "jsonwebtoken": "^9.0.2",
+    "mingo": "7.2.8",
     "mongoose": "^8.8.0",
     "morgan": "^1.10.0",
     "multer": "^2.3.0",
     "unpdf": "^1.8.1",
     "zod": "^3.23.8"
+  },
+  "devDependencies": {
+    "mongodb-memory-server-core": "12.1.0"
   }
 }

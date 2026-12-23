@@ -77,7 +77,7 @@ export async function resolveSymbol(name, { preferCurrency = 'INR' } = {}) {
 
     if (pick && isValidSymbol(pick.symbol)) resolved = pick.symbol.toUpperCase();
   } catch (error) {
-    logger.warn(`symbol lookup failed for "${query}": ${error.message}`);
+    logger.warn('Symbol lookup failed');
     return null; // Not cached: a network blip should not poison the result for a day.
   }
 
@@ -112,7 +112,7 @@ export async function getQuote(symbol) {
     recordSuccess('prices');
     return quote;
   } catch (error) {
-    logger.warn(`quote failed for ${ticker}: ${error.message}`);
+    logger.warn('Quote failed');
     recordFailure('prices', error.message);
     return null;
   }

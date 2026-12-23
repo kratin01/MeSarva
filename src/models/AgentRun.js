@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 import { AGENTS } from '../config/constants.js';
 
 /**

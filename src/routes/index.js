@@ -40,9 +40,8 @@ router.get('/status', (_req, res) => res.json(buildStatus()));
  */
 router.use((_req, _res, next) => {
   const db = databaseState();
-  // While the first connection is still in flight, let it through: Mongoose
-  // buffers the query and runs it a moment later, which beats a cold-start 503.
-  if (db.ready || db.connecting) return next();
+  // Do not accept requests until the database has authenticated the storage key.
+  if (db.ready) return next();
   next(
     ApiError.unavailable(
       'We cannot reach the database right now, so nothing can be saved or loaded. Please try again in a few minutes.'

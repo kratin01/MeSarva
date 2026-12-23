@@ -72,11 +72,10 @@ async function seed() {
     process.exit(1);
   }
 
-  await Promise.all([
-    Expense.deleteMany({ user: user._id, source: 'manual', note: 'sample data' }),
-    Meal.deleteMany({ user: user._id, source: 'manual', note: 'sample data' }),
-    Investment.deleteMany({ user: user._id, source: 'manual', note: 'sample data' })
-  ]);
+  for (const Model of [Expense, Meal, Investment]) {
+    const sample = await Model.find({ user: user._id, source: 'manual', note: 'sample data' }).select('_id').lean();
+    await Model.deleteMany({ user: user._id, _id: { $in: sample.map(row => row._id) } });
+  }
 
   const expenses = [];
   const meals = [];

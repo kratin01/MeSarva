@@ -31,14 +31,14 @@ export async function askText({ config, system, user, temperature, maxTokens }) 
   requireProvider(config);
   const started = Date.now();
   try {
-    const { text, model } = await completeWithFallback(config, {
+    const { text } = await completeWithFallback(config, {
       system,
       user,
       json: false,
       temperature: temperature ?? env.LLM_TEMPERATURE,
       maxTokens
     });
-    logger.info(`llm text · ${model} · ${Date.now() - started}ms`);
+    logger.info(`llm text · ${Date.now() - started}ms`);
     recordSuccess('ai');
     return String(text).trim();
   } catch (error) {
@@ -92,7 +92,7 @@ async function completeWithFallback(config, request) {
     for (let attempt = 1; attempt <= 2; attempt += 1) {
       try {
         const text = await provider.complete(request);
-        if (index > 0) logger.warn(`Answered with ${model} after ${models[0]} failed`);
+        if (index > 0) logger.warn('Answered with a fallback model');
         return { text, model };
       } catch (error) {
         lastError = error;
@@ -101,12 +101,12 @@ async function completeWithFallback(config, request) {
         const canRetrySameModel = error.providerStatus === 503 && attempt === 1;
         if (!canRetrySameModel) break;
 
-        logger.warn(`${model} is overloaded, retrying once`);
+        logger.warn('Model is overloaded, retrying once');
         await new Promise((resolve) => setTimeout(resolve, 1200));
       }
     }
 
-    if (index < models.length - 1) logger.warn(`${model} unavailable, trying the next model`);
+    if (index < models.length - 1) logger.warn('Trying the next available model');
   }
 
   throw lastError;
@@ -125,7 +125,6 @@ export async function askJson({ config, system, user, images, schema, temperatur
   for (let attempt = 1; attempt <= 2; attempt += 1) {
     const started = Date.now();
     let raw;
-    let answeredBy = config.model;
     try {
       const result = await completeWithFallback(config, {
         system,
@@ -136,13 +135,12 @@ export async function askJson({ config, system, user, images, schema, temperatur
         maxTokens
       });
       raw = result.text;
-      answeredBy = result.model;
       recordSuccess('ai');
     } catch (error) {
       recordFailure('ai', error.message);
       throw error;
     }
-    logger.info(`llm json · ${answeredBy} · attempt ${attempt} · ${Date.now() - started}ms`);
+    logger.info(`llm json · attempt ${attempt} · ${Date.now() - started}ms`);
 
     const parsed = extractJson(raw);
     if (parsed) {
@@ -150,7 +148,7 @@ export async function askJson({ config, system, user, images, schema, temperatur
       if (result.success) return result.data;
 
       if (attempt === 2) {
-        logger.warn('llm json failed validation', JSON.stringify(result.error.issues).slice(0, 400));
+        logger.warn('llm json failed validation', result.error.issues.length);
         throw ApiError.unavailable('The AI response did not match the expected format.');
       }
       prompt = `${user}\n\nYour previous answer was rejected: ${describeIssues(result.error)}\nReply again with valid JSON only.`;

@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 import { BILLING_CYCLES, SOURCES, SUBSCRIPTION_CATEGORIES } from '../config/constants.js';
 
 /**

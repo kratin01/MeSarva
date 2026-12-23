@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 import bcrypt from 'bcryptjs';
 import { BODY_GOALS, INSPIRATION_KINDS } from '../config/constants.js';
 

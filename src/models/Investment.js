@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 import { INVESTMENT_TYPES, SOURCES } from '../config/constants.js';
 
 const investmentSchema = new mongoose.Schema(

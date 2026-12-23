@@ -36,7 +36,7 @@ async function main() {
       // setting being absent.
       logger.info(
         env.adminEmails.length
-          ? `Admin dashboard enabled for: ${env.adminEmails.join(', ')}`
+          ? 'Admin dashboard enabled'
           : 'Admin dashboard off. Set ADMIN_EMAILS in .env to enable it.'
       );
       logger.info(`Lists return ${env.PAGE_SIZE} rows per page`);

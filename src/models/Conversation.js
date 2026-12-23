@@ -1,4 +1,4 @@
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
 
 /**
  * A chat thread. "New chat" creates one of these; every message in the thread

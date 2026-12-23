@@ -65,7 +65,7 @@ export async function searchWeb(query, { userId, country } = {}) {
         content: String(result.content ?? '').slice(0, 600)
       }));
   } catch (error) {
-    logger.warn(`web search failed · ${error.message}`);
+    logger.warn('Web search failed');
     return [];
   }
 }

@@ -1,5 +1,7 @@
 /** Single MongoDB connection, shared by the whole app. */
-import mongoose from 'mongoose';
+import mongoose from '../storage/mongoose.js';
+import { checkKey } from '../storage/migration.js';
+import { protection } from '../storage/protection.js';
 import { env } from './env.js';
 import { logger } from '../utils/logger.js';
 
@@ -7,36 +9,30 @@ mongoose.set('strictQuery', true);
 
 let failedAttempts = 0;
 let everConnected = false;
+let storageReady = false;
 
 /** Cheap enough to call from a request; used to decide whether to serve a 503. */
-export const isDatabaseReady = () => mongoose.connection.readyState === 1;
+export const isDatabaseReady = () => storageReady && mongoose.connection.readyState === 1;
 
-/**
- * "Still connecting" and "cannot connect" look the same from `readyState`, and
- * telling a user the database is down two seconds into a cold start would be
- * both alarming and wrong. An outage is only reported once an attempt has
- * actually failed.
- */
+/** Only report ready after the startup key check. */
 export const databaseState = () => ({
   ready: isDatabaseReady(),
-  connecting: !isDatabaseReady() && failedAttempts === 0,
+  connecting: !everConnected && failedAttempts === 0,
   failedAttempts,
   everConnected
 });
 
 export async function connectDatabase() {
-  mongoose.connection.on('connected', () => {
-    everConnected = true;
-    failedAttempts = 0;
-    logger.info('MongoDB connected');
-  });
-  mongoose.connection.on('error', (err) => logger.error('MongoDB error', err.message));
-  mongoose.connection.on('disconnected', () => logger.warn('MongoDB disconnected'));
-
+  protection();
   await mongoose.connect(env.MONGODB_URI, {
     serverSelectionTimeoutMS: 10000,
     maxPoolSize: 10
   });
+  await checkKey(mongoose.connection.db);
+  storageReady = true;
+  everConnected = true;
+  failedAttempts = 0;
+  logger.info('MongoDB connected and storage key verified');
 }
 
 /**
@@ -48,6 +44,9 @@ export async function connectDatabase() {
  * where the very first attempt failed.
  */
 export function connectDatabaseWithRetry({ intervalMs = 10_000 } = {}) {
+  protection();
+  mongoose.connection.on('error', () => logger.error('MongoDB connection error'));
+  mongoose.connection.on('disconnected', () => logger.warn('MongoDB disconnected'));
   let attempt = 0;
 
   const tryConnect = async () => {
@@ -56,7 +55,7 @@ export function connectDatabaseWithRetry({ intervalMs = 10_000 } = {}) {
       await connectDatabase();
     } catch (error) {
       failedAttempts += 1;
-      logger.error(`MongoDB connection attempt ${attempt} failed: ${error.message}`);
+      logger.error(`Database or storage key check failed on attempt ${attempt}`);
       setTimeout(tryConnect, intervalMs).unref();
     }
   };
@@ -65,5 +64,6 @@ export function connectDatabaseWithRetry({ intervalMs = 10_000 } = {}) {
 }
 
 export async function disconnectDatabase() {
+  storageReady = false;
   await mongoose.connection.close();
 }

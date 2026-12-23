@@ -47,7 +47,7 @@ export async function verifyGoogleToken(credential) {
     });
     payload = ticket.getPayload();
   } catch (error) {
-    logger.warn('google token rejected', error.message);
+    logger.warn('Google token rejected');
     throw ApiError.unauthorized('That Google sign-in could not be verified. Please try again.');
   }
 

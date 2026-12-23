@@ -12,9 +12,8 @@ import { logger } from '../utils/logger.js';
 async function migrate() {
   await connectDatabase();
 
-  const userIds = await AgentRun.distinct('user', {
-    $or: [{ conversation: { $exists: false } }, { conversation: null }]
-  });
+  const rows = await AgentRun.find({ conversation: null }).select('user').lean();
+  const userIds = [...new Set(rows.map(row => String(row.user)))];
 
   if (userIds.length === 0) {
     logger.info('Nothing to migrate.');
@@ -25,7 +24,7 @@ async function migrate() {
   for (const userId of userIds) {
     const orphans = await AgentRun.find({
       user: userId,
-      $or: [{ conversation: { $exists: false } }, { conversation: null }]
+      conversation: null
     })
       .sort({ createdAt: 1 })
       .lean();
@@ -37,10 +36,12 @@ async function migrate() {
       lastMessageAt: orphans[orphans.length - 1]?.createdAt ?? new Date()
     });
 
-    await AgentRun.updateMany(
-      { _id: { $in: orphans.map((o) => o._id) } },
-      { $set: { conversation: conversation._id } }
-    );
+    for (const row of orphans) {
+      await AgentRun.updateOne(
+        { _id: row._id, user: userId, conversation: null },
+        { $set: { conversation: conversation._id } }
+      );
+    }
 
     logger.info(`Moved ${orphans.length} messages for user ${userId}`);
   }

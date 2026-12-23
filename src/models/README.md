@@ -1,9 +1,7 @@
 # `models/` — what the data looks like
 
-Each file is one MongoDB collection, described with Mongoose.
-
-Every record except `User` belongs to a user and carries a `date`, so every dashboard can filter by
-"who" and "when" without extra work.
+These schemas describe documents inside the API. The [storage driver](../../STORAGE.md)
+encrypts them before sending them to MongoDB and authenticates them on read.
 
 ---
 
