@@ -11,7 +11,7 @@ them in the same chat. MeSarva was previously called SaarthiOS.
 [Try the examples](https://mesarva.com/) · [Watch the 34-second demo](https://mesarva.com/#demo) · [How we protect your data](https://mesarva.com/#privacy)
 
 This is the backend. It serves JSON and never renders a page. The web app lives in
-[SaarthiOS_Web](https://github.com/kratin01/SaarthiOS_Web).
+[MeSarva_Web](https://github.com/kratin01/MeSarva_Web).
 
 ## Your personal records are encrypted at rest
 
@@ -164,8 +164,8 @@ are printed at startup in production so a mismatch shows up in the logs.
 Contributions are very welcome, whether that is a bug report, a rough idea, or a pull request.
 
 ```bash
-git clone https://github.com/kratin01/SaarthiOS.git
-cd SaarthiOS && npm install
+git clone https://github.com/kratin01/MeSarva.git
+cd MeSarva && npm install
 cp .env.example .env
 npm run dev
 ```
