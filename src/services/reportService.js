@@ -36,7 +36,7 @@ export async function buildExpenseReport(user, range) {
   );
   const largest = rows.reduce((best, item) => (!best || item.amount > best.amount ? item : best), null);
 
-  const workbook = xl.createWorkbook('SaarthiOS expense report');
+  const workbook = xl.createWorkbook('MeSarva expense report');
 
   // ---- Summary -------------------------------------------------------------
   const summary = xl.addSheet(workbook, 'Summary', [30, 18, 12, 16, 16]);
@@ -248,7 +248,7 @@ export async function buildHealthReport(user, range) {
   );
   const byFood = groupFoods(rows);
 
-  const workbook = xl.createWorkbook('SaarthiOS nutrition report');
+  const workbook = xl.createWorkbook('MeSarva nutrition report');
 
   // ---- Summary -------------------------------------------------------------
   const summary = xl.addSheet(workbook, 'Summary', [30, 18, 14, 16, 16]);
@@ -524,7 +524,7 @@ const reportMeta = (user) =>
   `Prepared for ${user.name} · Generated ${new Date().toLocaleString('en-GB', {
     dateStyle: 'medium',
     timeStyle: 'short'
-  })} · SaarthiOS`;
+  })} · MeSarva`;
 
 /** Only worth printing next to a window that is actually a calendar month. */
 function budgetFacts(user, range, total, { money, symbol }) {

@@ -1,21 +1,21 @@
-# SaarthiOS API
+# MeSarva API
 
 **One message. Your day, logged.** Speak or type in English or Hinglish.
 
 > Lunch mein do roti aur dal khayi, ₹150 lage.
 
-SaarthiOS records **₹150 for food** and **a meal of two rotis and dal**. Ask how much you
+MeSarva records **₹150 for food** and **a meal of two rotis and dal**. Ask how much you
 spent on food today, or build a tracker for your reading, workouts or study hours and log
-them in the same chat.
+them in the same chat. MeSarva was previously called SaarthiOS.
 
-[Try the examples](https://saarthios.space/) · [Watch the 34-second demo](https://saarthios.space/#demo) · [How we protect your data](https://saarthios.space/#privacy)
+[Try the examples](https://mesarva.com/) · [Watch the 34-second demo](https://mesarva.com/#demo) · [How we protect your data](https://mesarva.com/#privacy)
 
 This is the backend. It serves JSON and never renders a page. The web app lives in
 [SaarthiOS_Web](https://github.com/kratin01/SaarthiOS_Web).
 
 ## Your personal records are encrypted at rest
 
-SaarthiOS encrypts chats, financial records, meals, custom trackers and account details with
+MeSarva encrypts chats, financial records, meals, custom trackers and account details with
 **AES-256-GCM** before writing them to MongoDB. The key stays outside the database. A copy
 of the database alone cannot reveal the contents of your messages or entries.
 

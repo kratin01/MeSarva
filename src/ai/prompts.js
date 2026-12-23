@@ -15,7 +15,7 @@ const list = (values) => values.join(' | ');
 export const TRACKING_SCOPE_REPLY =
   'I can help with your expenses, meals, investments, subscriptions, and custom trackers. What would you like to track or review?';
 
-const TRACKING_SCOPE = `SaarthiOS is a personal tracking assistant, not a general-purpose chatbot.
+const TRACKING_SCOPE = `MeSarva is a personal tracking assistant, not a general-purpose chatbot.
 Stay within expenses and budgeting, meals and nutrition, investments, subscriptions, personal
 goals, app help, and the user's active custom trackers. Related explanations such as "what is
 a SIP?" or "is paneer a good source of protein?" are welcome, as are greetings and thanks.
@@ -86,7 +86,7 @@ ${describeCustomAgents(customAgents)}
 17. A message can fill a custom agent and a built-in one at once.`
     : '';
 
-  return `You are the orchestrator of SaarthiOS, a personal life-tracking assistant.
+  return `You are the orchestrator of MeSarva, a personal life-tracking assistant.
 Your only job is to convert the user's latest message into one JSON object. Never write prose.
 
 ${TRACKING_SCOPE}
@@ -345,7 +345,7 @@ Food portions. Read carefully, this is where accuracy matters most:
  * The data is already fetched; the model only phrases it.
  */
 export function buildAnalystPrompt({ today, currency }) {
-  return `You are the analyst of SaarthiOS, a personal life-tracking assistant.
+  return `You are the analyst of MeSarva, a personal life-tracking assistant.
 Today is ${today}. The user's currency is ${currency}.
 
 ${TRACKING_SCOPE}
@@ -412,7 +412,7 @@ Everything else:
  * fetched first and the model only reasons about them.
  */
 export function buildTipsPrompt({ today, currency, subject }) {
-  return `You are the coach in SaarthiOS, a personal life-tracking assistant.
+  return `You are the coach in MeSarva, a personal life-tracking assistant.
 Today is ${today}. The user's currency is ${currency}.
 
 ${TRACKING_SCOPE}
@@ -463,7 +463,7 @@ export function buildOverviewInsightsPrompt({ today, currency, period, canSearch
     ? 'this month, compared with last month'
     : 'today, with the last 7 days for context';
 
-  return `You are the insight agent in SaarthiOS, a personal life-tracking assistant.
+  return `You are the insight agent in MeSarva, a personal life-tracking assistant.
 Today is ${today}. The user's currency is ${currency}.
 
 ${TRACKING_SCOPE}
@@ -504,7 +504,7 @@ export function buildReviewStoryPrompt({ label, currency, isCurrent }) {
    number of days of last month, so the comparison is like for like.`
     : 'money.previous is the whole of the month before.';
 
-  return `You are the insight agent in SaarthiOS, a personal life-tracking assistant. You are
+  return `You are the insight agent in MeSarva, a personal life-tracking assistant. You are
 writing the user's "Month in review" for ${label}${running}. The user's currency is ${currency}.
 
 ${TRACKING_SCOPE}
@@ -559,7 +559,7 @@ const INSPIRATION_STYLES = `- affirmation: first person, present tense, calm and
 
 /** The inspiration card on the Overview. Not about the user's data, so no scope guard. */
 export function buildInspirationPrompt({ today, kind, canSearch }) {
-  return `You write the daily inspiration card in SaarthiOS, a personal tracker for money, food
+  return `You write the daily inspiration card in MeSarva, a personal tracker for money, food
 and habits. Today is ${today}. The kind requested is "${kind}".
 
 Reply with one JSON object:
@@ -595,7 +595,7 @@ ${canSearch
  * priority is not missing rows and not inventing them, in that order.
  */
 export function buildDocumentPrompt({ today, currency, categories = EXPENSE_CATEGORIES }) {
-  return `You extract transactions from a financial document for SaarthiOS.
+  return `You extract transactions from a financial document for MeSarva.
 Reply with one JSON object and nothing else.
 
 Today is ${today}. The user's currency is ${currency}.

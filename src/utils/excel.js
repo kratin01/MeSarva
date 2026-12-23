@@ -1,7 +1,7 @@
 /**
  * Thin styling layer over ExcelJS so every downloadable report looks the same.
  *
- * Nothing here knows about expenses or meals — it only knows how a SaarthiOS
+ * Nothing here knows about expenses or meals — it only knows how a MeSarva
  * sheet should look: a title block, section headings, and tables with a dark
  * header, hairline rows and an optional total.
  */
@@ -40,8 +40,8 @@ export const excelDate = (value) => {
 
 export function createWorkbook(title) {
   const workbook = new ExcelJS.Workbook();
-  workbook.creator = 'SaarthiOS';
-  workbook.lastModifiedBy = 'SaarthiOS';
+  workbook.creator = 'MeSarva';
+  workbook.lastModifiedBy = 'MeSarva';
   workbook.created = new Date();
   workbook.modified = new Date();
   workbook.title = title;
