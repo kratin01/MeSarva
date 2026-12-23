@@ -1,9 +1,14 @@
 # SaarthiOS API
 
-Track your spending, meals, investments and habits in one chat. Tell SaarthiOS what happened
-and it updates your records and dashboards.
+**One message. Your day, logged.** Speak or type in English or Hinglish.
 
-**Live at [saarthios.space](https://saarthios.space)**
+> Lunch mein do roti aur dal khayi, ₹150 lage.
+
+SaarthiOS records **₹150 for food** and **a meal of two rotis and dal**. Ask how much you
+spent on food today, or build a tracker for your reading, workouts or study hours and log
+them in the same chat.
+
+[Try the examples](https://saarthios.space/) · [Watch the 34-second demo](https://saarthios.space/#demo) · [How we protect your data](https://saarthios.space/#privacy)
 
 This is the backend. It serves JSON and never renders a page. The web app lives in
 [SaarthiOS_Web](https://github.com/kratin01/SaarthiOS_Web).
