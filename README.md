@@ -1,13 +1,25 @@
 # SaarthiOS API
 
-SaarthiOS is a small personal app for the everyday things that are easy to lose track of: what you
-spent, what you ate, and what you put away. Instead of filling forms, you say what happened and
-the app files it for you.
+Track your spending, meals, investments and habits in one chat. Tell SaarthiOS what happened
+and it updates your records and dashboards.
 
 **Live at [saarthios.space](https://saarthios.space)**
 
 This is the backend. It serves JSON and never renders a page. The web app lives in
 [SaarthiOS_Web](https://github.com/kratin01/SaarthiOS_Web).
+
+## Your personal records are encrypted at rest
+
+SaarthiOS encrypts chats, financial records, meals, custom trackers and account details with
+**AES-256-GCM** before writing them to MongoDB. The key stays outside the database. A copy
+of the database alone cannot reveal the contents of your messages or entries.
+
+The API decrypts records to run the app. AI features may send relevant information to your
+configured provider. IDs, timestamps, activity counts and limited operational metadata remain
+visible in storage. The admin dashboard shows account details and usage. Authorised operators
+can review individual records through an audited investigation tool.
+
+[How encryption and recovery work](STORAGE.md)
 
 ---
 
@@ -107,6 +119,7 @@ src/
 ├── app.js         assemble Express: security, CORS, logging, routes, errors
 ├── config/        validated env, database connection, shared constants
 ├── models/        Mongoose schemas
+├── storage/       authenticated encryption, private queries, migration and recovery
 ├── services/      all reads and writes, one module per area of life
 ├── ai/            orchestrator, agents, prompts, provider clients
 ├── controllers/   turn an HTTP request into a service call
