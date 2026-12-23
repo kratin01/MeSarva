@@ -1,3 +1,10 @@
+<a href="https://mesarva.com/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/mesarva-reverse.svg">
+    <img src="docs/brand/mesarva.svg" width="224" alt="MeSarva">
+  </picture>
+</a>
+
 # MeSarva API
 
 **One message. Your day, logged.** Speak or type in English or Hinglish.
@@ -13,16 +20,21 @@ them in the same chat. MeSarva was previously called SaarthiOS.
 This is the backend. It serves JSON and never renders a page. The web app lives in
 [MeSarva_Web](https://github.com/kratin01/MeSarva_Web).
 
-## Your personal records are encrypted at rest
+## How we protect your data
 
-MeSarva encrypts chats, financial records, meals, custom trackers and account details with
-**AES-256-GCM** before writing them to MongoDB. The key stays outside the database. A copy
-of the database alone cannot reveal the contents of your messages or entries.
+MeSarva encrypts your chats, expenses, investments, meals, tracker entries and account
+details before saving them. Even with a copy of the database, someone would need the
+separate key to read your entries.
 
-The API decrypts records to run the app. AI features may send relevant information to your
-configured provider. IDs, timestamps, activity counts and limited operational metadata remain
-visible in storage. The admin dashboard shows account details and usage. Authorised operators
-can review individual records through an audited investigation tool.
+- **Other users** can’t see your records. The admin dashboard shows account details and
+  usage, but hides chats and entries.
+- **MeSarva** unlocks records to show your dashboards and answer questions. AI features may
+  send your message and relevant details to the configured AI provider.
+- **Authorised staff** can review individual records for security investigations. A
+  separate tool logs each request.
+
+We use AES-256-GCM and keep the key outside MongoDB. Record IDs, timestamps, activity
+counts and some operational details remain visible in storage.
 
 [How encryption and recovery work](STORAGE.md)
 
