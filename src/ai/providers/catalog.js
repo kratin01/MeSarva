@@ -35,17 +35,17 @@ export const PROVIDER_CATALOG = {
     kind: 'gemini',
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    // Pinned on purpose. `gemini-flash-lite-latest` is the cheapest tier and is
-    // regularly 503 "experiencing high demand" or 30s+ when it does answer,
-    // which reads to a user as the app being broken. 2.5-flash replies in
-    // about a second and is not thinking-by-default like `flash-latest`.
+    // Google AI Studio meters Free Tier RPM/RPD per model, so failing over to
+    // flash-lite and 2.0-flash on 429 multiplies free daily headroom.
     model: 'gemini-2.5-flash',
-    fallbacks: ['gemini-flash-latest', 'gemini-pro-latest'],
+    fallbacks: ['gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-latest'],
+    fallbackOnRateLimit: true,
     keyHelp: 'aistudio.google.com → Get API key',
     /** Gemini reads audio on the normal endpoint, so there is no separate model. */
     audio: {},
     suggested: [
       { id: 'gemini-2.5-flash', note: 'Fast and steady, recommended' },
+      { id: 'gemini-2.5-flash-lite', note: 'Higher free daily quota, very fast' },
       { id: 'gemini-flash-latest', note: 'Newest flash, slower and busier' },
       { id: 'gemini-flash-lite-latest', note: 'Cheapest, but often overloaded' },
       { id: 'gemini-pro-latest', note: 'Most capable, slowest' }
@@ -84,10 +84,16 @@ export const PROVIDER_CATALOG = {
       'google/gemini-2.0-flash-001',
       'openai/gpt-4o-mini'
     ],
+    freeFallbacks: [
+      'openrouter/free',
+      'meta-llama/llama-3.3-70b-instruct:free'
+    ],
     fallbackOnRateLimit: true,
     keyHelp: 'openrouter.ai → Keys',
     suggested: [
       { id: 'deepseek/deepseek-chat', note: 'Cheap and capable, recommended' },
+      { id: 'openrouter/free', note: 'Free router (50 req/day on free tier)' },
+      { id: 'meta-llama/llama-3.3-70b-instruct:free', note: 'Free Llama 3.3 70B' },
       { id: 'meta-llama/llama-3.3-70b-instruct', note: 'Open weights' },
       { id: 'google/gemini-2.0-flash-001', note: 'Fast' },
       { id: 'openai/gpt-4o-mini', note: 'Reliable fallback' }

@@ -29,6 +29,10 @@ process.env.LLM_BASE_URL = 'https://example.test/v1beta';
 const { collectFacts } = await import('./facts.js');
 const { analystAgent } = await import('./agents/analystAgent.js');
 const { handleMessage } = await import('./orchestrator.js');
+const { askText } = await import('./llm.js');
+const { resolveProviderConfig } = await import('./providers/index.js');
+const { resolveForUser } = await import('../services/aiSettingsService.js');
+const { encryptSecret } = await import('../utils/crypto.js');
 
 const userId = '000000000000000000000001';
 
@@ -470,6 +474,10 @@ test('gemini adapter caps thinking on 2.5-flash, skips thought parts, and http t
   await flash25.complete({ system: 'sys', user: 'Say OK', json: false, temperature: 0, maxTokens: 16 });
   assert.deepEqual(seen[1].generationConfig.thinkingConfig, { thinkingBudget: 0 });
 
+  await flash25.complete({ system: 'sys', user: 'Short insight', json: true, temperature: 0.2, maxTokens: 640 });
+  assert.deepEqual(seen[2].generationConfig.thinkingConfig, { thinkingBudget: 0 });
+  assert.equal(seen[2].generationConfig.maxOutputTokens, 640);
+
   const flash20 = createGeminiProvider({
     apiKey: 'k',
     baseUrl: 'https://example.test/v1beta',
@@ -478,8 +486,8 @@ test('gemini adapter caps thinking on 2.5-flash, skips thought parts, and http t
     timeoutMs: 5000
   });
   await flash20.complete({ system: 'sys', user: 'hi', json: true, temperature: 0.2, maxTokens: 1600 });
-  assert.equal(seen[2].generationConfig.thinkingConfig, undefined);
-  assert.equal(seen[2].generationConfig.maxOutputTokens, 1600);
+  assert.equal(seen[3].generationConfig.thinkingConfig, undefined);
+  assert.equal(seen[3].generationConfig.maxOutputTokens, 1600);
 
   // A body read that stalls after headers must still hit the timeout.
   mock.method(globalThis, 'fetch', async (_url, { signal }) => ({
@@ -509,4 +517,89 @@ test('gemini adapter caps thinking on 2.5-flash, skips thought parts, and http t
   assert.equal(parsed.headline.length, 360);
   assert.deepEqual(parsed.highlights, [{ title: 'Spending pace', text: 'Food rose 20%.' }]);
   assert.equal(parsed.nudge.length, 360);
+});
+
+test('gemini 429 fails over across per-model buckets, then to configured fallback provider; openrouter :free stays free', async () => {
+  const urls = [];
+  mock.method(globalThis, 'fetch', async (url) => {
+    urls.push(url);
+    if (url.includes('gemini-2.5-flash:')) {
+      return { ok: false, status: 429, headers: new Headers({ 'retry-after': '1' }), text: async () => '{"error":{"message":"Quota exceeded"}}' };
+    }
+    if (url.includes('gemini-2.5-flash-lite:')) {
+      return {
+        ok: true,
+        status: 200,
+        text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'from flash-lite' }] } }] })
+      };
+    }
+    throw new Error(`Unexpected url ${url}`);
+  });
+
+  const gem = { ...resolveProviderConfig({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash' }), _retryDelayMs: 1 };
+  const reply1 = await askText({ config: gem, system: 'sys', user: 'hi', maxTokens: 100 });
+  assert.equal(reply1, 'from flash-lite');
+  assert.equal(urls.length, 2);
+  assert.match(urls[0], /gemini-2\.5-flash:/);
+  assert.match(urls[1], /gemini-2\.5-flash-lite:/);
+
+  // When all Gemini models hit 429, a shared fallback provider (e.g. Groq) takes over seamlessly.
+  const calls = [];
+  mock.method(globalThis, 'fetch', async (url, req) => {
+    calls.push({ url, model: req.body ? JSON.parse(req.body).model : '' });
+    if (url.includes('generativelanguage.googleapis.com')) {
+      return { ok: false, status: 429, headers: new Headers(), text: async () => '{"error":{"message":"RPD hit"}}' };
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: 'from groq fallback' } }] })
+    };
+  });
+
+  const groqFallback = { ...resolveProviderConfig({ provider: 'groq', apiKey: 'gk', model: 'llama-3.3-70b-versatile' }), _retryDelayMs: 1 };
+  const reply2 = await askText({
+    config: { ...gem, fallbackConfigs: [groqFallback] },
+    system: 'sys',
+    user: 'hi',
+    maxTokens: 100
+  });
+  assert.equal(reply2, 'from groq fallback');
+  assert.match(calls.at(-1).url, /api\.groq\.com/);
+
+  // OpenRouter :free model must only fall back to :free models, never paid ones.
+  const routerModels = [];
+  mock.method(globalThis, 'fetch', async (_url, req) => {
+    const model = JSON.parse(req.body).model;
+    routerModels.push(model);
+    if (routerModels.length === 1) {
+      return { ok: false, status: 429, headers: new Headers(), text: async () => '{"error":{"message":"Busy"}}' };
+    }
+    return { ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: 'free fallback ok' } }] }) };
+  });
+  const freeRouter = {
+    ...resolveProviderConfig({ provider: 'openrouter', apiKey: 'ok', model: 'meta-llama/llama-3.3-70b-instruct:free' }),
+    _retryDelayMs: 1
+  };
+  const reply3 = await askText({ config: freeRouter, system: 'sys', user: 'hi', maxTokens: 100 });
+  assert.equal(reply3, 'free fallback ok');
+  assert.deepEqual(routerModels, ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free']);
+
+  // Personal user keys must never inherit shared cross-provider fallbacks; shared defaults do.
+  mock.method(AiSetting, 'findOne', () => ({
+    lean: async () => ({ provider: 'groq', key: encryptSecret('user-groq-key'), model: 'llama-3.3-70b-versatile' })
+  }));
+  mock.method(GlobalAiSetting, 'findOne', () => ({ lean: async () => null }));
+  const personal = await resolveForUser(userId);
+  assert.equal(personal.source, 'user');
+  assert.equal(personal.fallbackConfigs, undefined);
+
+  mock.method(AiSetting, 'findOne', () => ({ lean: async () => null }));
+  mock.method(GlobalAiSetting, 'findOne', () => ({
+    lean: async () => ({ provider: 'openrouter', key: encryptSecret('shared-or-key'), model: 'deepseek/deepseek-chat' })
+  }));
+  const shared = await resolveForUser(userId);
+  assert.equal(shared.source, 'shared');
+  assert.equal(shared.fallbackConfigs?.length, 1);
+  assert.equal(shared.fallbackConfigs[0].name, 'gemini');
 });

@@ -21,8 +21,8 @@ import { toDateKey } from '../../utils/dates.js';
 /** Tavily can favour one country's results, which matters for rules and schemes. */
 const searchCountry = (user) => (user.currency === 'INR' ? 'india' : undefined);
 
-async function askWithSearch({ user, config, system, prompt, schema, temperature }) {
-  const first = await askJson({ config, system, user: prompt, schema, temperature });
+async function askWithSearch({ user, config, system, prompt, schema, temperature, maxTokens }) {
+  const first = await askJson({ config, system, user: prompt, schema, temperature, maxTokens });
   const query = first.search?.query;
   if (!query) return { answer: first, results: [] };
 
@@ -35,6 +35,7 @@ async function askWithSearch({ user, config, system, prompt, schema, temperature
     system,
     schema,
     temperature,
+    maxTokens,
     user: `${prompt}\n\nWeb results for "${query}":\n${JSON.stringify(numbered, null, 2)}`
   });
   return { answer, results };
@@ -81,7 +82,8 @@ export async function writeInsights({ user, period, dashboard, config }) {
       canSearch: webSearchEnabled()
     }),
     prompt: `Overview:\n${JSON.stringify(overview, null, 2)}\n\nDetails (${range}):\n${JSON.stringify(details, null, 2)}`,
-    schema: overviewInsightsSchema
+    schema: overviewInsightsSchema,
+    maxTokens: 640
   });
 
   return answer.insights.map((insight) => ({
@@ -107,7 +109,8 @@ export async function writeInspiration({ user, kind, recent, config }) {
     prompt,
     schema: inspirationSchema,
     // Higher than the default so a refresh reads like a new line, not a rewording.
-    temperature: 0.9
+    temperature: 0.9,
+    maxTokens: 320
   });
 
   const shown = kind !== 'mix' ? kind : answer.kind === 'mix' ? 'affirmation' : answer.kind;

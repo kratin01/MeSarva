@@ -72,13 +72,15 @@ const isThinkingGemini = (model) =>
 
 function geminiThinkingConfig(model, maxTokens) {
   if (!isGemini25Flash(model)) return null;
-  // Tiny probes (like testConnection) need zero thinking; normal JSON/text calls
-  // get a bounded budget so thinking never starves the actual reply.
-  return { thinkingBudget: maxTokens <= 64 ? 0 : 1024 };
+  // Probes and lightweight structured replies (daily inspiration, overview
+  // insights) skip thinking so they finish faster and spend fewer TPM tokens.
+  return { thinkingBudget: maxTokens <= 700 ? 0 : 1024 };
 }
 
 function geminiOutputBudget(model, maxTokens) {
   if (!isThinkingGemini(model)) return maxTokens;
-  if (maxTokens <= 64) return isGemini25Flash(model) ? maxTokens : Math.max(maxTokens, 256);
+  if (maxTokens <= 700) {
+    return isGemini25Flash(model) ? maxTokens : Math.max(maxTokens, 256);
+  }
   return Math.min(8192, Math.max(maxTokens + 2048, 4096));
 }

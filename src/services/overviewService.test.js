@@ -10,14 +10,17 @@ process.env.LLM_BASE_URL = 'https://example.test/v1beta';
 process.env.TAVILY_API_KEY = 'tvly-test';
 
 const models = await import('../models/index.js');
-const { getInsights, getInspiration } = await import('./overviewService.js');
+const { getInsights, getInspiration, clearSharedInspirationCache } = await import('./overviewService.js');
 const { updateProfileSchema } = await import('../controllers/authController.js');
 const { toDateKey } = await import('../utils/dates.js');
 
 const { AiSetting, GlobalAiSetting, DailyBrief } = models;
 const userId = '000000000000000000000001';
 
-afterEach(() => mock.restoreAll());
+afterEach(() => {
+  clearSharedInspirationCache();
+  mock.restoreAll();
+});
 
 const geminiReply = (answer) => ({
   ok: true,
@@ -126,4 +129,53 @@ test('profile updates accept known Overview cards and inspiration kinds only', (
   assert.deepEqual(parsed.overviewCards, ['spent', agentCard]);
   assert.equal(updateProfileSchema.safeParse({ overviewCards: ['nonsense'] }).success, false);
   assert.equal(updateProfileSchema.safeParse({ inspirationKind: 'horoscope' }).success, false);
+});
+
+test('empty dashboard periods skip the AI insight call and return rule checks immediately', async () => {
+  mock.method(AiSetting, 'findOne', () => ({ lean: async () => null }));
+  mock.method(GlobalAiSetting, 'findOne', () => ({ lean: async () => null }));
+  mock.method(DailyBrief, 'findOne', () => ({ lean: async () => null }));
+  mock.method(DailyBrief, 'updateOne', () => assert.fail('Empty-period rule checks are not cached'));
+  mock.method(globalThis, 'fetch', () => assert.fail('Empty period must not spend an AI call'));
+
+  const empty = () => {
+    const query = {
+      sort: () => query, limit: () => query, skip: () => query, populate: () => query,
+      lean: async () => []
+    };
+    return query;
+  };
+  for (const name of ['Expense', 'Meal', 'Investment', 'CustomEntry']) {
+    mock.method(models[name], 'aggregate', async () => []);
+    mock.method(models[name], 'find', empty);
+    mock.method(models[name], 'countDocuments', async () => 0);
+  }
+  mock.method(models.Subscription, 'find', empty);
+  mock.method(models.CustomAgent, 'find', empty);
+
+  const result = await getInsights(
+    { _id: userId, currency: 'INR', dailyCalorieGoal: 2000, dailyProteinGoal: 0, monthlyBudget: null },
+    'today'
+  );
+  assert.equal(result.source, 'rules');
+  assert.equal(result.notice, '');
+});
+
+test('shared-AI users reuse one daily inspiration line across accounts without extra AI calls', async () => {
+  mock.method(AiSetting, 'findOne', () => ({ lean: async () => null }));
+  mock.method(GlobalAiSetting, 'findOne', () => ({ lean: async () => null }));
+  mock.method(DailyBrief, 'findOne', () => ({ lean: async () => null }));
+  mock.method(DailyBrief, 'updateOne', async () => ({}));
+
+  let fetchCalls = 0;
+  mock.method(globalThis, 'fetch', async () => {
+    fetchCalls += 1;
+    return geminiReply({ kind: 'affirmation', text: 'One calm step at a time.', author: '' });
+  });
+
+  const first = await getInspiration({ _id: '000000000000000000000001', inspirationKind: 'affirmation' });
+  const second = await getInspiration({ _id: '000000000000000000000002', inspirationKind: 'affirmation' });
+  assert.equal(fetchCalls, 1);
+  assert.equal(first.text, 'One calm step at a time.');
+  assert.equal(second.text, first.text);
 });

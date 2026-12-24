@@ -25,6 +25,32 @@ const envConfig = () => ({
   baseUrl: env.LLM_BASE_URL
 });
 
+/** Optional secondary `.env` provider for shared requests when primary hits 429/503/402. */
+const envFallbackConfig = () =>
+  env.LLM_FALLBACK_PROVIDER
+    ? resolveProviderConfig({
+        provider: env.LLM_FALLBACK_PROVIDER,
+        apiKey: env.LLM_FALLBACK_API_KEY,
+        model: env.LLM_FALLBACK_MODEL,
+        baseUrl: env.LLM_FALLBACK_BASE_URL
+      })
+    : { ok: false };
+
+const sameEndpoint = (a, b) =>
+  a.name === b.name && a.model === b.model && a.baseUrl === b.baseUrl && a.apiKey === b.apiKey;
+
+/** Fallback chain attached ONLY to shared/env configs, never to a user's personal key. */
+function buildSharedFallbacks(primary, includeEnvPrimary) {
+  const candidates = [];
+  if (includeEnvPrimary) {
+    const envPrimary = resolveProviderConfig(envConfig());
+    if (envPrimary.ok) candidates.push({ ...envPrimary, source: 'env' });
+  }
+  const secondary = envFallbackConfig();
+  if (secondary.ok) candidates.push({ ...secondary, source: 'env-fallback' });
+  return candidates.filter((candidate) => !sameEndpoint(primary, candidate));
+}
+
 /**
  * The config an AI call should actually use.
  *
@@ -59,10 +85,15 @@ export async function resolveForUser(userId) {
     const config = sharedConfig(shared);
     // Only used when it actually works, so a broken shared default falls
     // through to `.env` rather than taking everyone down with it.
-    if (config.ok) return { ...config, source: 'shared' };
+    if (config.ok) {
+      const fallbackConfigs = buildSharedFallbacks(config, true);
+      return { ...config, source: 'shared', ...(fallbackConfigs.length ? { fallbackConfigs } : {}) };
+    }
   }
 
-  return { ...resolveProviderConfig(envConfig()), source: 'env' };
+  const resolvedEnv = resolveProviderConfig(envConfig());
+  const fallbackConfigs = resolvedEnv.ok ? buildSharedFallbacks(resolvedEnv, false) : [];
+  return { ...resolvedEnv, source: 'env', ...(fallbackConfigs.length ? { fallbackConfigs } : {}) };
 }
 
 const sharedConfig = (shared) =>
@@ -89,6 +120,8 @@ export async function resolveTranscriber(userId) {
   if (shared?.provider) candidates.push({ ...sharedConfig(shared), source: 'shared' });
 
   candidates.push({ ...resolveProviderConfig(envConfig()), source: 'env' });
+  const secondary = envFallbackConfig();
+  if (secondary.ok) candidates.push({ ...secondary, source: 'env-fallback' });
 
   return candidates.find((config) => config.ok && config.audio) ?? candidates[0];
 }

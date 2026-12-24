@@ -77,6 +77,11 @@ const schema = z.object({
   LLM_API_KEY: z.string().default(''),
   LLM_MODEL: z.string().default(''),
   LLM_BASE_URL: z.string().default(''),
+  /** Optional secondary free/cheap provider for shared requests when primary hits 429/503/402. */
+  LLM_FALLBACK_PROVIDER: z.string().default(''),
+  LLM_FALLBACK_API_KEY: z.string().default(''),
+  LLM_FALLBACK_MODEL: z.string().default(''),
+  LLM_FALLBACK_BASE_URL: z.string().default(''),
   LLM_TEMPERATURE: z.coerce.number().min(0).max(2).default(0.2),
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
 

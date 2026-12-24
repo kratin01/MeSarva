@@ -54,18 +54,23 @@ export async function askText({ config, system, user, temperature, maxTokens }) 
  * local Ollama could be serving anything, so guessing a name there would just
  * swap one failure for a more confusing one.
  */
+const isFreeRouterModel = (model) =>
+  String(model ?? '').endsWith(':free') || String(model ?? '') === 'openrouter/free';
+
 function candidateModels(config) {
   const preset = PROVIDER_CATALOG[config?.name];
-  return [...new Set([config?.model, ...(preset?.fallbacks ?? [])].filter(Boolean))];
+  const fallbacks =
+    preset?.freeFallbacks && isFreeRouterModel(config?.model)
+      ? preset.freeFallbacks
+      : preset?.fallbacks ?? [];
+  return [...new Set([config?.model, ...fallbacks].filter(Boolean))];
 }
 
 /**
- * Worth trying a different model for.
+ * Worth trying a different model on the same provider for.
  *
- * A missing or overloaded model always is. A rate limit only is where the
- * provider meters per model, which is true of a router sitting in front of many
- * upstreams and false of one account-wide quota, where every model would be
- * just as limited.
+ * A missing or overloaded model always is. A rate limit is worth trying when
+ * the provider meters per model (Google Gemini Free Tier, OpenRouter).
  */
 function isModelProblem(error, config) {
   const status = error?.providerStatus;
@@ -73,40 +78,87 @@ function isModelProblem(error, config) {
   return status === 429 && Boolean(PROVIDER_CATALOG[config?.name]?.fallbackOnRateLimit);
 }
 
+/** Worth trying a secondary shared fallback provider for. */
+function isProviderFallbackProblem(error) {
+  const status = error?.providerStatus;
+  return status === 429 || status === 503 || status === 402 || (typeof status === 'number' && status >= 500);
+}
+
+function backoffMs(error, config) {
+  if (typeof config?._retryDelayMs === 'number') return config._retryDelayMs;
+  if (error?.providerStatus === 503) return 1200;
+  const hinted = error?.retryAfterMs;
+  if (typeof hinted === 'number' && hinted > 10000) return null;
+  return Math.min(Math.max(hinted ?? 1500, 500), 4000);
+}
+
 /**
- * Complete the request, moving to another model if this one cannot serve it.
- *
- * Models get overloaded and retired without warning, and someone who did not
- * choose the model has no way to know that is what happened. A 503 is retried
- * once on the same model first, since Google calls those spikes temporary.
- * Timeouts are never retried: the user has already waited the full window, and
- * doubling that is worse than failing.
+ * Complete the request, moving to another model — and for shared server configs,
+ * to a secondary configured provider — when rate-limited, overloaded or out of credit.
  */
 async function completeWithFallback(config, request) {
-  const models = candidateModels(config);
+  const providerChain = [config, ...(config?.fallbackConfigs ?? [])];
   let lastError;
+  let primaryError;
 
-  for (const [index, model] of models.entries()) {
-    const provider = requireProvider({ ...config, model });
+  for (let pIndex = 0; pIndex < providerChain.length; pIndex += 1) {
+    const active = providerChain[pIndex];
+    const hasNextProvider = pIndex < providerChain.length - 1;
+    const models = candidateModels(active);
 
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      try {
-        const text = await provider.complete(request);
-        if (index > 0) logger.warn('Answered with a fallback model');
-        return { text, model };
-      } catch (error) {
-        lastError = error;
-        if (!isModelProblem(error, config)) throw error;
+    for (let mIndex = 0; mIndex < models.length; mIndex += 1) {
+      const model = models[mIndex];
+      const hasNextModel = mIndex < models.length - 1;
+      const provider = requireProvider({ ...active, model });
 
-        const canRetrySameModel = error.providerStatus === 503 && attempt === 1;
-        if (!canRetrySameModel) break;
+      for (let attempt = 1; attempt <= 2; attempt += 1) {
+        try {
+          const text = await provider.complete(request);
+          if (pIndex > 0) logger.warn(`Answered with fallback provider ${active.label ?? active.name}`);
+          else if (mIndex > 0) logger.warn('Answered with a fallback model');
+          return { text, model };
+        } catch (error) {
+          lastError = error;
+          if (pIndex === 0 && !primaryError) primaryError = error;
+          const status = error?.providerStatus;
 
-        logger.warn('Model is overloaded, retrying once');
-        await new Promise((resolve) => setTimeout(resolve, 1200));
+          // A text-only fallback rejecting an image upload should surface the primary quota error.
+          if (pIndex > 0 && request.images?.length && status === 400) {
+            if (hasNextProvider) {
+              mIndex = models.length;
+              break;
+            }
+            throw primaryError ?? error;
+          }
+
+          // Retry a transient 503 once on the same model; retry a brief 429 burst
+          // once only when there is no next model or next provider ready to take over.
+          const canRetry503 = status === 503 && attempt === 1;
+          const canRetry429 = status === 429 && attempt === 1 && !hasNextModel && !hasNextProvider;
+          if (canRetry503 || canRetry429) {
+            const delay = backoffMs(error, active);
+            if (delay !== null) {
+              logger.warn(status === 429 ? 'Rate limited, backing off once' : 'Model is overloaded, retrying once');
+              await new Promise((resolve) => setTimeout(resolve, delay));
+              continue;
+            }
+          }
+
+          if (isModelProblem(error, active) && hasNextModel) {
+            logger.warn('Trying the next available model');
+            break;
+          }
+
+          if (hasNextProvider && isProviderFallbackProblem(error)) {
+            logger.warn(`Switching from ${active.label ?? active.name} to fallback AI provider`);
+            mIndex = models.length; // exit model loop -> advance providerChain
+            break;
+          }
+
+          throw error;
+        }
       }
     }
-
-    if (index < models.length - 1) logger.warn('Trying the next available model');
   }
 
   throw lastError;

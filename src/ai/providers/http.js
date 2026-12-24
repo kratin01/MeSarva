@@ -39,8 +39,10 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
       explain(response.status, providerLabel),
       shortenProviderError(text)
     );
-    // Carried so `askJson` can retry the statuses that are worth retrying.
+    // Carried so `llm.js` can retry or fail over on transient/quota statuses.
     error.providerStatus = response.status;
+    const retryAfter = parseRetryAfterMs(response.headers?.get?.('retry-after'));
+    if (retryAfter !== null) error.retryAfterMs = retryAfter;
     throw error;
   }
 
@@ -74,6 +76,15 @@ function explain(status, providerLabel) {
     return `${providerLabel} is having trouble right now. Try again shortly.`;
   }
   return `${providerLabel} rejected the request (${status}).`;
+}
+
+function parseRetryAfterMs(header) {
+  if (!header) return null;
+  const seconds = Number(String(header).trim());
+  if (Number.isFinite(seconds) && seconds >= 0) return Math.round(seconds * 1000);
+  const when = Date.parse(header);
+  if (Number.isFinite(when)) return Math.max(0, when - Date.now());
+  return null;
 }
 
 /** Providers return long error blobs; keep only the useful sentence. */

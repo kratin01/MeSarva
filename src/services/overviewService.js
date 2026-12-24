@@ -18,6 +18,26 @@ import { toDateKey } from '../utils/dates.js';
 /** How many past inspiration lines the agent is told not to repeat. */
 const RECENT_LINES = 12;
 
+/**
+ * In-memory shared daily inspiration cache (per day + kind) for users on the
+ * shared server AI so 50 users opening Overview spend 1 free call instead of 50.
+ */
+const sharedDailyInspiration = new Map();
+
+export function clearSharedInspirationCache() {
+  sharedDailyInspiration.clear();
+}
+
+function hasDashboardActivity(dashboard) {
+  return Boolean(
+    (dashboard?.expenses?.total ?? 0) > 0 ||
+      (dashboard?.health?.totals?.meals ?? 0) > 0 ||
+      (dashboard?.investments?.count ?? 0) > 0 ||
+      (dashboard?.subscriptions?.activeCount ?? 0) > 0 ||
+      (dashboard?.agents ?? []).some((agent) => (agent.count ?? 0) > 0)
+  );
+}
+
 export async function getInsights(user, period, { fresh = false } = {}) {
   const window = DASHBOARD_PERIODS.includes(period) ? period : 'today';
   const slot = `insights:${window}`;
@@ -40,6 +60,12 @@ export async function getInsights(user, period, { fresh = false } = {}) {
   const config = await resolveForUser(user._id);
   if (!config.ok) {
     return fallback('Add an AI provider in Settings for personal insights. These are quick checks.');
+  }
+
+  // Empty periods (new accounts, quiet days) already have clear rule checks;
+  // skip spending a free AI call until there is activity or the user asks.
+  if (!fresh && !hasDashboardActivity(dashboard)) {
+    return fallback('');
   }
 
   try {
@@ -71,7 +97,28 @@ export async function getInspiration(user, { fresh = false } = {}) {
   }
 
   const kind = user.inspirationKind ?? 'affirmation';
-  const line = await writeInspiration({ user, kind, recent: cached?.recent ?? [], config });
+  const recent = cached?.recent ?? [];
+  const cacheKey = `${day}:${kind}`;
+  let line = null;
+
+  if (!fresh && config.source !== 'user') {
+    const shared = sharedDailyInspiration.get(cacheKey);
+    if (shared && !recent.includes(shared.text.slice(0, 200))) {
+      line = shared;
+    }
+  }
+
+  if (!line) {
+    line = await writeInspiration({ user, kind, recent, config });
+    if (!fresh && config.source !== 'user') {
+      // Prune stale days before adding today's entry so the map stays tiny.
+      for (const key of sharedDailyInspiration.keys()) {
+        if (!key.startsWith(`${day}:`)) sharedDailyInspiration.delete(key);
+      }
+      sharedDailyInspiration.set(cacheKey, line);
+    }
+  }
+
   const content = { requested: kind, ...line, generatedAt: new Date() };
 
   await DailyBrief.updateOne(
