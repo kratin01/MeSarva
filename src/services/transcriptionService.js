@@ -37,31 +37,23 @@ export const isAcceptedAudio = (mimetype) =>
 
 const TIMEOUT_MS = 45_000;
 
-const PROMPT = `You are a transcription engine for a personal expense and food tracker.
-Write down exactly what is said in the audio.
+const PROMPT = `You are a multilingual transcription engine for a personal life tracker.
+Write down exactly what is said in the audio, in whatever language or mix of languages the
+speaker uses.
 
 Rules:
-- Output the words only. No preamble, no quotes, no translation, no commentary.
-- The speaker mixes Hindi and English in one sentence. Keep every word in the language it was
-  said in. Write Hindi in Latin script the way Indians type it, never in Devanagari and never
-  translated into English.
-- Spell common Hindi words the standard way: aaj, maine, khaye, liye, rupaye, mera, mere, hai,
-  kal, abhi, aur, ka, ki, ke, wala, bhai, paise, kitna, kharcha, mahine, saal.
-- Use lower case for Hindi words. Only real names keep a capital letter.
-- Numbers stay as digits. "do sau" is 200, "dhai hazaar" is 2500, "teen" before a noun stays
-  as the word "teen" only if that is how it was said.
-- Spell brands the way they are written: Swiggy, Zomato, Netflix, Spotify, Uber, Rapido,
-  Dominos, Blinkit, Zepto, Amazon Prime, Hotstar.
+- Output the spoken words only. No preamble, no quotes, no translation, no commentary.
+- Keep every word in the exact language it was spoken in. Never translate into English.
+- Use the natural script for that language; when a speaker mixes another language with English
+  in one sentence (code-switching), preserve their natural words cleanly.
+- Numbers stay as digits (for example 200, 1500, 5 km).
+- Keep brand, app and merchant names spelled the way they are normally written (Netflix,
+  Spotify, Uber, Amazon, etc.).
 - Add normal punctuation, but never tidy up grammar, reorder words or reword anything.
-- If the clip has no intelligible speech, output nothing at all.
+- If the clip has no intelligible speech, output nothing at all.`;
 
-For example, audio of someone saying they ate three parathas and pay for Netflix should come
-out as: "aaj maine lunch mein teen parathe khaye aur ek katori daal makhni, aur mera Netflix
-200 rupaye monthly hai"`;
-
-/** Biases Whisper towards the same spelling conventions the prompt above sets. */
-const WHISPER_HINT =
-  'aaj maine, khaye, rupaye, mahine ka, kharcha, Swiggy, Zomato, Netflix, Rapido, Uber';
+/** Empty hint lets Whisper auto-detect any language without biasing toward one locale. */
+const WHISPER_HINT = '';
 
 export async function transcribe(user, file) {
   if (!file?.buffer?.length) throw ApiError.badRequest('The recording was empty.');

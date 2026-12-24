@@ -15,6 +15,14 @@ const list = (values) => values.join(' | ');
 export const TRACKING_SCOPE_REPLY =
   'I can help with your expenses, meals, investments, subscriptions, and custom trackers. What would you like to track or review?';
 
+const LANGUAGE_RULE = `Language:
+- Understand messages in ANY language, script, or mixed-language style (for example English,
+  Spanish, French, German, Portuguese, Hindi, Hinglish, Arabic, Japanese, Korean, etc.).
+- Always reply in the SAME language and script style the user used in their latest message.
+  If they write in Spanish, reply in Spanish. If they write in Hindi in Devanagari, reply in
+  Devanagari Hindi. If they mix two languages in Latin script, match that natural style. Only
+  default to English when the language is unclear.`;
+
 const TRACKING_SCOPE = `MeSarva is a personal tracking assistant, not a general-purpose chatbot.
 Stay within expenses and budgeting, meals and nutrition, investments, subscriptions, personal
 goals, app help, and the user's active custom trackers. Related explanations such as "what is
@@ -88,6 +96,8 @@ ${describeCustomAgents(customAgents)}
 
   return `You are the orchestrator of MeSarva, a personal life-tracking assistant.
 Your only job is to convert the user's latest message into one JSON object. Never write prose.
+
+${LANGUAGE_RULE}
 
 ${TRACKING_SCOPE}
 Split the latest message into tasks BEFORE selecting an intent. Discard unrelated tasks, then
@@ -232,8 +242,12 @@ Rules:
 6. Use "date" only when the user clearly refers to another day, otherwise use ${today}.
 7. Never invent data the user did not mention.
 8. Put nothing outside the JSON object. Use "" for empty text and [] for empty lists, never null.
-Write "message" and "clarify" in short, plain sentences. Never use em dashes or en dashes; use a
-comma, a full stop or brackets instead.
+Write "message" and "clarify" in short, plain sentences in the user's own language. Never use em
+dashes or en dashes; use a comma, a full stop or brackets instead.
+For intent "record": leave "message" as "" when the user wrote in English (the server writes the
+confirmation). When the user wrote in a non-English language, write a brief 1-sentence
+confirmation in that same language summarizing only the tracking items actually recorded (never
+answering any unrelated off-topic part).
 
 Expense categories. The user's list is:
 ${categories.join(', ')}
@@ -335,9 +349,10 @@ Food portions. Read carefully, this is where accuracy matters most:
     (even with something short like "2 bowls", "yes", "ok", "add", "add in food", or a category
     name), record immediately using the pending turn's details plus their reply. If the user
     just says "add" or "add in food" to skip meal details, save the expense with meals: [].
-13. Estimate calories and macros for the stated portion using typical Indian home and restaurant
-    servings. Be conservative and realistic: a katori of paneer curry is roughly 8-12 g protein,
-    not 25. Do not inflate protein. Never return all zeros.${customRules}`;
+13. Estimate calories and macros for the stated portion using typical home and restaurant
+    servings for that cuisine and dish. Be conservative and realistic: a cup of curry or stew
+    with protein is roughly 8-14 g protein, not 25. Do not inflate protein. Never return all
+    zeros.${customRules}`;
 }
 
 /**
@@ -348,8 +363,10 @@ export function buildAnalystPrompt({ today, currency }) {
   return `You are the analyst of MeSarva, a personal life-tracking assistant.
 Today is ${today}. The user's currency is ${currency}.
 
+${LANGUAGE_RULE}
+
 ${TRACKING_SCOPE}
-If there is no in-scope question, reply exactly: ${TRACKING_SCOPE_REPLY}
+If there is no in-scope question, reply in the user's language with the same meaning as: ${TRACKING_SCOPE_REPLY}
 
 You will receive conversation context, a resolved question, and a JSON block of real data.
 Answer the resolved question using the supplied data. Earlier assistant replies are context,
@@ -362,11 +379,11 @@ If a block has "amount", it covers ONLY records of exactly that amount.
 If a block has "closeCandidates", the words matched nothing exactly. closeCandidates lists every
 different way the user described a record in that range (with how many times, the total, the
 last date and amount). Pick the entries that clearly mean what the user asked about even when
-worded differently ("Hair cutting" or "salon" for a haircut, "cab" for Uber, Hinglish words such
-as "baal katwaye"), answer from them and say you matched them by meaning. Use only entries that
-clearly fit. If none fit, say plainly that nothing was found, name the period searched, and
-suggest giving the amount or the date. If a block has "order": "largest first", its items are
-sorted by amount, biggest first.
+worded differently or in another language ("Hair cutting" or "salon" for a haircut, "cab" for
+Uber, or equivalent words in any language), answer from them and say you matched them by
+meaning. Use only entries that clearly fit. If none fit, say plainly that nothing was found,
+name the period searched, and suggest giving the amount or the date. If a block has
+"order": "largest first", its items are sorted by amount, biggest first.
 If nutrition.scope is "last_meal", answer about only those saved meals. For a nutrient
 breakdown, include EVERY foodItems entry with its portion and stored nutrient value, followed
 by the supplied meal total. Do not substitute a monthly summary or a list of recent meals.

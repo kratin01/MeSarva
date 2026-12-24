@@ -437,6 +437,12 @@ test('pending unsaved clarify turns stay surfaced across multiple follow-ups and
   const planner = buildPlannerPrompt({ today: '2026-12-13', currency: 'INR' });
   assert.match(planner, /Meal-time words without named dishes are EXPENSES ONLY/);
   assert.match(planner, /Pending unsaved turns have NOT been saved yet/);
+  assert.match(planner, /Understand messages in ANY language/);
+  assert.match(planner, /Always reply in the SAME language/);
+
+  const analyst = buildAnalystPrompt({ today: '2026-12-13', currency: 'USD' });
+  assert.match(analyst, /Understand messages in ANY language/);
+  assert.match(analyst, /Always reply in the SAME language/);
 });
 
 test('gemini adapter caps thinking on 2.5-flash, skips thought parts, and http times out stalled bodies', async () => {

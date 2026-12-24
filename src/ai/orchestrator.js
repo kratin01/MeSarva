@@ -185,8 +185,17 @@ export async function handleMessage({ user, message, conversation }) {
         if (agent.name === 'custom') created.custom += result.created.length;
       }
 
+      const totalSaved =
+        created.expenses +
+        created.meals +
+        created.investments +
+        created.subscriptions +
+        created.custom +
+        outcomes.filter(({ agent, result }) => agent.name === 'profile' && result.changed.length > 0).length;
+
+      const localizedConfirmation = totalSaved > 0 ? String(plan.message ?? '').trim() : '';
       reply = outcomes.length
-        ? composeSaveReply(outcomes, user.currency)
+        ? localizedConfirmation || composeSaveReply(outcomes, user.currency)
         : plan.message || "I didn't find anything to record. Try telling me what you spent or ate.";
     }
 
