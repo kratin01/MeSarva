@@ -2,7 +2,7 @@
   "name": "saarthios-server",
   "version": "1.0.0",
   "private": true,
-  "description": "SaarthiOS API — auth, personal data and the AI agent orchestrator.",
+  "description": "MeSarva API - auth, personal data and the AI agent orchestrator.",
   "type": "module",
   "main": "src/index.js",
   "engines": {

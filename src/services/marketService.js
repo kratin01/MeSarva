@@ -14,7 +14,7 @@ const QUOTE_URL = 'https://query1.finance.yahoo.com/v8/finance/chart';
 const SEARCH_URL = 'https://query1.finance.yahoo.com/v1/finance/search';
 
 /** Yahoo rejects requests without one. */
-const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; SaarthiOS/1.0)' };
+const HEADERS = { 'User-Agent': 'Mozilla/5.0 (compatible; MeSarva/1.0)' };
 
 const TIMEOUT_MS = 8000;
 const QUOTE_TTL_MS = 60_000;

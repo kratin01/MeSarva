@@ -12,7 +12,7 @@ async function main() {
   void connectDatabaseWithRetry();
 
   const server = createApp().listen(env.PORT, env.BIND_HOST, () => {
-    logger.info(`SaarthiOS API on http://localhost:${env.PORT} (${env.NODE_ENV})`);
+    logger.info(`MeSarva API on http://localhost:${env.PORT} (${env.NODE_ENV})`);
 
     if (!isDatabaseReady()) {
       logger.warn('Started before MongoDB was reachable. Retrying in the background.');
