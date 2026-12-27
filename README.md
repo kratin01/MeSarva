@@ -7,18 +7,27 @@
 
 # MeSarva API
 
-**One message. Your day, logged.** Speak or type in English or Hinglish.
+**One message. Your day, logged.** Speak or type in any language — English, Hinglish, and more.
 
-> Lunch mein do roti aur dal khayi, ₹150 lage.
+> Auto ko ₹80 diye aur ₹40 ki chai pi.
 
-MeSarva records **₹150 for food** and **a meal of two rotis and dal**. Ask how much you
-spent on food today, or build a tracker for your reading, workouts or study hours and log
-them in the same chat. MeSarva was previously called SaarthiOS.
+MeSarva records **₹80 for transport** and **₹40 for food**, or logs meals with calorie and
+macro estimates from a single sentence. Ask how much you spent today, or build a custom AI
+tracker for your reading, workouts, water or study hours and log them in the same chat.
 
-[Try the examples](https://mesarva.com/) · [Watch the 34-second demo](https://mesarva.com/#demo) · [How we protect your data](https://mesarva.com/#privacy)
+[Try the examples](https://mesarva.com/) · [Watch the 68-second walkthrough](https://mesarva.com/#how) · [Connect AI (MCP)](https://mesarva.com/connect) · [How we protect your data](https://mesarva.com/#privacy)
 
 This is the backend. It serves JSON and never renders a page. The web app lives in
 [MeSarva_Web](https://github.com/kratin01/MeSarva_Web).
+
+## Product walkthrough
+
+<a href="https://mesarva.com/#how">
+  <img src="https://raw.githubusercontent.com/kratin01/MeSarva_Web/main/public/demo/mesarva-demo.jpg" width="760" alt="MeSarva 68-second product walkthrough">
+</a>
+
+- **Watch live:** [mesarva.com/#how](https://mesarva.com/#how) (68 seconds, 1280×720 HD)
+- **Download / export MP4:** [mesarva-demo.mp4](https://github.com/kratin01/MeSarva_Web/raw/main/public/demo/mesarva-demo.mp4) · [Connect AI setup videos](https://mesarva.com/connect)
 
 ## How we protect your data
 
