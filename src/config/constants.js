@@ -98,8 +98,10 @@ export const AGENT_META = {
   custom: { label: 'Custom Agent', color: '#8E7CC3' }
 };
 
-/** What a custom agent can track. Kept deliberately small — see the README. */
-export const CUSTOM_FIELD_TYPES = ['number', 'text'];
+/** What a custom agent can track. */
+export const CUSTOM_FIELD_TYPES = ['number', 'text', 'date', 'select'];
+export const MAX_CUSTOM_FIELDS = 10;
+export const MAX_SELECT_OPTIONS = 20;
 
 /**
  * Icon names the client knows how to draw.

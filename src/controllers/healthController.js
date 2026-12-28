@@ -3,6 +3,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { mealInputSchema, mealUpdateSchema } from '../ai/schemas.js';
 import { readPaging, pageInfo } from '../utils/paging.js';
 import { readRange } from '../utils/range.js';
+import { parseSearchKeywords } from '../utils/search.js';
 import { sendWorkbook } from '../utils/excel.js';
 import * as healthService from '../services/healthService.js';
 import * as reportService from '../services/reportService.js';
@@ -13,9 +14,10 @@ export const updateSchema = mealUpdateSchema;
 export const list = asyncHandler(async (req, res) => {
   const range = readRange(req.query.range, 'week');
   const { limit, offset } = readPaging(req.query);
+  const keywords = parseSearchKeywords(req.query.search);
 
   const [result, summary] = await Promise.all([
-    healthService.listMeals(req.user._id, { range, limit, offset }),
+    healthService.listMeals(req.user._id, { range, keywords, limit, offset }),
     healthService.summariseNutrition(req.user._id, range)
   ]);
 

@@ -48,7 +48,15 @@ function describeCustomAgents(agents) {
   return agents
     .map((agent) => {
       const fields = agent.fields
-        .map((f) => `"${f.key}": ${f.type}${f.unit ? ` in ${f.unit}` : ''}`)
+        .map((f) => {
+          if (f.type === 'select' && f.options?.length) {
+            return `"${f.key}": select (one of: ${f.options.map((o) => `"${o}"`).join(' | ')})`;
+          }
+          if (f.type === 'date') {
+            return `"${f.key}": date ("YYYY-MM-DD")`;
+          }
+          return `"${f.key}": ${f.type}${f.unit ? ` in ${f.unit}` : ''}`;
+        })
         .join(', ');
 
       return [
@@ -87,8 +95,9 @@ ${describeCustomAgents(customAgents)}
 
 14. When a message belongs to one of those agents, add a row to "custom" with "agent" set to its
     id above. "title" is a short label for the row, such as "Morning run" or "Chapter 4".
-15. "values" must only use the keys listed for that agent, and number fields must be plain
-    numbers. Leave a key out entirely if the user did not mention it. Never guess it.
+15. "values" must only use the keys listed for that agent: number fields must be plain numbers,
+    date fields must be "YYYY-MM-DD", and select fields must match one of the listed options
+    exactly. Leave a key out entirely if the user did not mention it. Never guess it.
 16. A question about one of these agents uses its id in "domains", for example
     ["${customAgents[0].slug}"].
 17. A message can fill a custom agent and a built-in one at once.`

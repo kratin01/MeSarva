@@ -283,7 +283,12 @@ export const customEntryInputSchema = customDraftSchema
 export const expenseUpdateSchema = expenseInputSchema.partial();
 export const mealUpdateSchema = mealInputSchema.partial();
 export const investmentUpdateSchema = investmentInputSchema.partial();
-export const customEntryUpdateSchema = customEntryInputSchema.partial();
+export const customEntryUpdateSchema = customEntryInputSchema
+  .extend({
+    values: z.record(z.union([z.string(), z.number(), z.boolean(), z.null()])).optional(),
+    mergeValues: z.boolean().optional()
+  })
+  .partial();
 
 /** What the "Tips" button gets back. */
 export const tipsSchema = z.object({

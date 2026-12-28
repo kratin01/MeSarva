@@ -286,14 +286,17 @@ function composeSaveReply(outcomes, currency) {
       );
     }
     if (agent.name === 'custom') {
-      // Read the numbers back so a wrong one is obvious immediately, the same
+      // Read the values back so a wrong one is obvious immediately, the same
       // reason the health agent repeats the portion it assumed.
       const summarised = result.created.slice(0, 3).map((entry) => {
         const stats = agent.definition.fields
           .map((field) => {
             const value = entry.values?.get?.(field.key) ?? entry.values?.[field.key];
             if (value === undefined || value === null || value === '') return null;
-            return `${value}${field.unit ? ` ${field.unit}` : ''} ${field.label.toLowerCase()}`;
+            if (field.type === 'number') {
+              return `${value}${field.unit ? ` ${field.unit}` : ''} ${field.label.toLowerCase()}`;
+            }
+            return `${field.label}: ${value}`;
           })
           .filter(Boolean);
 

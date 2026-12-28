@@ -170,14 +170,29 @@ export async function collectFacts({
 
   for (const definition of customDefinitions) {
     if (!domains.includes(definition.slug)) continue;
-    const summary = await customAgentService.summariseEntries(userId, definition, range);
+    const [summary, rows] = await Promise.all([
+      customAgentService.summariseEntries(userId, definition, range),
+      customAgentService.listEntries(userId, definition._id, {
+        range,
+        limit: ROW_LIMIT,
+        search: keywords.join(' ')
+      })
+    ]);
     facts[definition.slug] = {
       name: definition.name,
       range: summary.range,
       entries: summary.count,
-      // `totals` already carries each stat's label and unit, so the model has
-      // enough to phrase "42 km" without being told the schema separately.
-      stats: summary.totals
+      // `totals` carries numeric stats and `breakdowns` carries dropdown counts.
+      stats: summary.totals,
+      ...(summary.breakdowns?.length ? { breakdowns: summary.breakdowns } : {}),
+      items: rows.items.map((entry) => ({
+        date: toDateKey(entry.date),
+        title: entry.title,
+        values: entry.values instanceof Map ? Object.fromEntries(entry.values.entries()) : (entry.values ?? {}),
+        note: entry.note || ''
+      })),
+      itemsShown: rows.items.length,
+      itemsTotal: rows.total
     };
   }
 

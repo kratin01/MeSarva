@@ -152,7 +152,9 @@ export function writeTable(sheet, { row, columns, rows, total, freeze = true, fi
       const cell = sheetRow.getCell(index + 1);
       const value = values[index];
       cell.value = value === undefined ? null : value;
-      if (column.numFmt && typeof value === 'number') cell.numFmt = column.numFmt;
+      if (column.numFmt && (typeof value === 'number' || value instanceof Date)) {
+        cell.numFmt = column.numFmt;
+      }
       cell.alignment = { horizontal: column.align ?? 'left', vertical: 'middle', wrapText: false };
       cell.font = { size: 10, bold: isBand, color: { argb: INK } };
       if (isBand) cell.fill = solid(BAND_BG);

@@ -7,9 +7,11 @@
  */
 import { Expense } from '../models/Expense.js';
 import { Meal } from '../models/Meal.js';
+import { CustomEntry } from '../models/CustomEntry.js';
 import { ApiError } from '../utils/ApiError.js';
 import { currencySymbol } from '../config/constants.js';
 import { dayBuckets, isMonthRange, resolveRange, toDateKey, toMonthKey } from '../utils/dates.js';
+import { normaliseDateValue } from './customAgentService.js';
 import * as xl from '../utils/excel.js';
 
 /**
@@ -476,6 +478,235 @@ export async function buildHealthReport(user, range) {
 
   return {
     filename: filenameFor('Health', range, period.label),
+    buffer: await workbook.xlsx.writeBuffer()
+  };
+}
+
+export async function buildCustomAgentReport(user, agent, range) {
+  const { from, to } = resolveRange(range);
+  const rows = await CustomEntry.find({
+    user: user._id,
+    agent: agent._id,
+    date: { $gte: from, $lte: to }
+  })
+    .sort({ date: -1, createdAt: -1, _id: -1 })
+    .limit(MAX_ROWS + 1)
+    .lean();
+
+  if (rows.length > MAX_ROWS) {
+    throw ApiError.badRequest(
+      `That period holds more than ${MAX_ROWS.toLocaleString('en-GB')} entries. Pick a shorter one.`
+    );
+  }
+
+  const period = describePeriod(range, rows.at(-1)?.date);
+  const fields = agent.fields ?? [];
+  const numericFields = fields.filter((f) => f.type === 'number');
+  const selectFields = fields.filter((f) => f.type === 'select');
+  const loggedDays = new Set(rows.map((item) => toDateKey(item.date))).size;
+
+  const valOf = (entry, key) => {
+    const vals = entry.values;
+    if (!vals) return undefined;
+    return vals instanceof Map ? vals.get(key) : vals[key];
+  };
+
+  const numValue = (entry, key) => {
+    const v = valOf(entry, key);
+    return typeof v === 'number' && Number.isFinite(v) ? v : 0;
+  };
+
+  const workbook = xl.createWorkbook(`MeSarva ${agent.name} report`);
+
+  // ---- Summary -------------------------------------------------------------
+  const summary = xl.addSheet(workbook, 'Summary', [30, 18, 14, 16, 16]);
+  let row = xl.writeTitle(summary, {
+    title: `${agent.name} report`,
+    subtitle: period.subtitle,
+    meta: reportMeta(user),
+    span: 5
+  });
+
+  row = xl.writeHeading(summary, row, 'Overview', 5);
+  const overviewFacts = [
+    { label: 'Total entries', value: rows.length, numFmt: xl.NUMBER_FORMAT },
+    {
+      label: 'Days with entries',
+      value: loggedDays,
+      numFmt: xl.NUMBER_FORMAT,
+      hint: `of ${period.days} day${period.days === 1 ? '' : 's'}`
+    },
+    ...numericFields.map((field) => {
+      const total = sum(rows, (entry) => numValue(entry, field.key));
+      const avg = rows.length ? Math.round((total / rows.length) * 100) / 100 : 0;
+      const unitSuffix = field.unit ? ` ${field.unit}` : '';
+      return {
+        label: `Total ${field.label.toLowerCase()}${field.unit ? ` (${field.unit})` : ''}`,
+        value: Math.round(total * 100) / 100,
+        numFmt: Number.isInteger(total) ? xl.NUMBER_FORMAT : xl.DECIMAL_FORMAT,
+        hint: rows.length ? `${avg}${unitSuffix} average per entry` : ''
+      };
+    })
+  ];
+  row = xl.writeFacts(summary, row, overviewFacts, { span: 5 });
+
+  for (const field of selectFields) {
+    row = xl.writeHeading(summary, row, `By ${field.label.toLowerCase()}`, 5);
+    const counts = new Map((field.options ?? []).map((opt) => [opt, 0]));
+    let blankCount = 0;
+    for (const entry of rows) {
+      const raw = valOf(entry, field.key);
+      if (raw === undefined || raw === null || String(raw).trim() === '') {
+        blankCount += 1;
+      } else {
+        const label = String(raw);
+        counts.set(label, (counts.get(label) ?? 0) + 1);
+      }
+    }
+    const groups = [...counts.entries()]
+      .map(([value, count]) => ({ value, count }))
+      .sort((a, b) => b.count - a.count);
+    if (blankCount > 0) groups.push({ value: 'Not set', count: blankCount });
+
+    if (rows.length) {
+      row = xl.writeTable(summary, {
+        row,
+        columns: [
+          { header: field.label },
+          { header: 'Entries', align: 'right', numFmt: xl.NUMBER_FORMAT },
+          { header: 'Share', align: 'right', numFmt: xl.PERCENT_FORMAT }
+        ],
+        rows: groups.map((g) => [g.value, g.count, rows.length ? g.count / rows.length : 0]),
+        total: ['Total', rows.length, rows.length ? 1 : 0],
+        freeze: false
+      });
+    } else {
+      row = xl.writeEmpty(summary, row, `No ${agent.name.toLowerCase()} entries in this period.`, 5);
+    }
+  }
+
+  // ---- Trend ---------------------------------------------------------------
+  const extraExtractors = Object.fromEntries(
+    numericFields.map((field) => [field.key, (entry) => numValue(entry, field.key)])
+  );
+  const trend = buildTrend(rows, period, () => 1, extraExtractors);
+  const trendWidths = [22, 14, ...numericFields.map(() => 16)];
+  const trendSheet = xl.addSheet(workbook, trend.sheet, trendWidths);
+  row = xl.writeTitle(trendSheet, {
+    title: `${agent.name} by ${trend.unit}`,
+    subtitle: period.subtitle,
+    meta: trend.meta,
+    span: trendWidths.length
+  });
+  xl.writeTable(trendSheet, {
+    row,
+    columns: [
+      { header: trend.column },
+      { header: 'Entries', align: 'right', numFmt: xl.NUMBER_FORMAT },
+      ...numericFields.map((field) => ({
+        header: field.unit ? `${field.label} (${field.unit})` : field.label,
+        align: 'right',
+        numFmt: xl.DECIMAL_FORMAT
+      }))
+    ],
+    rows: trend.buckets.map((bucket) => [
+      bucket.label,
+      bucket.count,
+      ...numericFields.map((field) => Math.round((bucket.extra[field.key] ?? 0) * 100) / 100)
+    ]),
+    total: [
+      'Total',
+      rows.length,
+      ...numericFields.map((field) =>
+        Math.round(sum(rows, (entry) => numValue(entry, field.key)) * 100) / 100
+      )
+    ]
+  });
+
+  // ---- All entries ---------------------------------------------------------
+  const fieldWidths = fields.map((f) => {
+    if (f.type === 'number') return 16;
+    if (f.type === 'date') return 16;
+    if (f.type === 'select') return 22;
+    return 26;
+  });
+  const allWidths = [14, 30, ...fieldWidths, 30, 14];
+  const all = xl.addSheet(workbook, 'All entries', allWidths);
+  row = xl.writeTitle(all, {
+    title: `Every ${agent.name.toLowerCase()} entry`,
+    subtitle: period.subtitle,
+    meta: 'Newest first. Use the filter arrows to slice or sort any column.',
+    span: allWidths.length
+  });
+
+  if (rows.length) {
+    const columns = [
+      { header: 'Date', numFmt: xl.DATE_FORMAT },
+      { header: 'Title' },
+      ...fields.map((f) => {
+        if (f.type === 'number') {
+          return {
+            header: f.unit ? `${f.label} (${f.unit})` : f.label,
+            align: 'right',
+            numFmt: xl.DECIMAL_FORMAT
+          };
+        }
+        if (f.type === 'date') {
+          return { header: f.label, numFmt: xl.DATE_FORMAT };
+        }
+        return { header: f.label };
+      }),
+      { header: 'Note' },
+      { header: 'Added via' }
+    ];
+
+    const tableRows = rows.map((entry) => [
+      xl.excelDate(entry.date),
+      entry.title || '',
+      ...fields.map((f) => {
+        const v = valOf(entry, f.key);
+        if (v === undefined || v === null || v === '') return '';
+        if (f.type === 'date') {
+          const iso = normaliseDateValue(v);
+          if (iso) {
+            const [y, m, d] = iso.split('-').map(Number);
+            return new Date(Date.UTC(y, m - 1, d));
+          }
+          return String(v);
+        }
+        return v;
+      }),
+      entry.note || '',
+      labelise(entry.source)
+    ]);
+
+    const totalRow = numericFields.length
+      ? [
+          'Total',
+          `${rows.length} ${rows.length === 1 ? 'entry' : 'entries'}`,
+          ...fields.map((f) =>
+            f.type === 'number'
+              ? Math.round(sum(rows, (entry) => numValue(entry, f.key)) * 100) / 100
+              : ''
+          ),
+          '',
+          ''
+        ]
+      : undefined;
+
+    xl.writeTable(all, {
+      row,
+      columns,
+      rows: tableRows,
+      total: totalRow,
+      filter: true
+    });
+  } else {
+    xl.writeEmpty(all, row, `No ${agent.name.toLowerCase()} entries in this period.`, allWidths.length);
+  }
+
+  return {
+    filename: filenameFor(agent.name, range, period.label),
     buffer: await workbook.xlsx.writeBuffer()
   };
 }

@@ -3,6 +3,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { expenseInputSchema, expenseUpdateSchema } from '../ai/schemas.js';
 import { readPaging, pageInfo } from '../utils/paging.js';
 import { readRange } from '../utils/range.js';
+import { parseSearchKeywords } from '../utils/search.js';
 import { sendWorkbook } from '../utils/excel.js';
 import * as expenseService from '../services/expenseService.js';
 import * as reportService from '../services/reportService.js';
@@ -14,9 +15,10 @@ export const list = asyncHandler(async (req, res) => {
   const { category } = req.query;
   const range = readRange(req.query.range);
   const { limit, offset } = readPaging(req.query);
+  const keywords = parseSearchKeywords(req.query.search);
 
   const [result, summary] = await Promise.all([
-    expenseService.listExpenses(req.user._id, { range, category, limit, offset }),
+    expenseService.listExpenses(req.user._id, { range, category, keywords, limit, offset }),
     expenseService.summariseExpenses(req.user._id, range)
   ]);
 

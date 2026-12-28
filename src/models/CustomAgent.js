@@ -1,5 +1,10 @@
 import mongoose from '../storage/mongoose.js';
-import { CUSTOM_FIELD_TYPES, STORABLE_AGENT_ICONS } from '../config/constants.js';
+import {
+  CUSTOM_FIELD_TYPES,
+  MAX_CUSTOM_FIELDS,
+  MAX_SELECT_OPTIONS,
+  STORABLE_AGENT_ICONS
+} from '../config/constants.js';
 
 /**
  * An agent the user built themselves.
@@ -16,7 +21,16 @@ const fieldSchema = new mongoose.Schema(
     label: { type: String, required: true, trim: true, maxlength: 40 },
     type: { type: String, enum: CUSTOM_FIELD_TYPES, default: 'number' },
     /** Shown next to the number: "km", "mins", "pages". */
-    unit: { type: String, trim: true, maxlength: 12, default: '' }
+    unit: { type: String, trim: true, maxlength: 12, default: '' },
+    /** Fixed dropdown choices when `type === 'select'`. */
+    options: {
+      type: [{ type: String, trim: true, maxlength: 40 }],
+      default: [],
+      validate: [
+        (v) => !v || v.length <= MAX_SELECT_OPTIONS,
+        `A dropdown field can have at most ${MAX_SELECT_OPTIONS} options.`
+      ]
+    }
   },
   { _id: false }
 );
@@ -33,7 +47,10 @@ const customAgentSchema = new mongoose.Schema(
     fields: {
       type: [fieldSchema],
       required: true,
-      validate: [(v) => v.length > 0 && v.length <= 6, 'An agent needs between 1 and 6 stats.']
+      validate: [
+        (v) => v.length > 0 && v.length <= MAX_CUSTOM_FIELDS,
+        `An agent needs between 1 and ${MAX_CUSTOM_FIELDS} fields.`
+      ]
     },
     icon: { type: String, enum: STORABLE_AGENT_ICONS, default: 'spark' },
     /** Paused agents keep their data but leave the prompt and the sidebar. */

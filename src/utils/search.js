@@ -1,4 +1,17 @@
 /**
+ * Turns a free-text search query into up to 6 clean keyword tokens.
+ */
+export function parseSearchKeywords(raw) {
+  if (typeof raw !== 'string') return [];
+  const words = raw
+    .trim()
+    .split(/\s+/)
+    .map((word) => word.trim().toLowerCase().slice(0, 40))
+    .filter((word) => word.length >= 1);
+  return [...new Set(words)].slice(0, 6);
+}
+
+/**
  * Case-insensitive "contains any of these words" filter over a few text fields.
  * Spaces, dots, hyphens and underscores are ignored inside a word, so "haircut"
  * also finds "Hair cutting" and "hair-cut", and "hair cut" finds "Haircut".

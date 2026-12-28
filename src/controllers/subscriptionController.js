@@ -2,6 +2,7 @@
 import { asyncHandler } from '../utils/asyncHandler.js';
 import { subscriptionInputSchema, subscriptionUpdateSchema } from '../ai/schemas.js';
 import { readPaging, pageInfo } from '../utils/paging.js';
+import { parseSearchKeywords } from '../utils/search.js';
 import * as subscriptionService from '../services/subscriptionService.js';
 
 export const createSchema = subscriptionInputSchema;
@@ -12,9 +13,10 @@ const STATUSES = ['all', 'active', 'cancelled'];
 export const list = asyncHandler(async (req, res) => {
   const status = STATUSES.includes(req.query.status) ? req.query.status : 'all';
   const { limit, offset } = readPaging(req.query);
+  const keywords = parseSearchKeywords(req.query.search);
 
   const [result, summary] = await Promise.all([
-    subscriptionService.listSubscriptions(req.user._id, { status, limit, offset }),
+    subscriptionService.listSubscriptions(req.user._id, { status, keywords, limit, offset }),
     subscriptionService.summariseSubscriptions(req.user._id)
   ]);
 

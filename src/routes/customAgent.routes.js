@@ -13,6 +13,7 @@ router.patch('/:id', validateBody(agents.updateSchema), agents.update);
 router.delete('/:id', agents.remove);
 
 // Entries are addressed by slug because that is what the URL in the app uses.
+router.get('/:slug/report', agents.report);
 router.get('/:slug/entries', agents.detail);
 router.post('/:slug/entries', validateBody(agents.entrySchema), agents.createEntry);
 router.patch('/entries/:id', validateBody(agents.entryUpdateSchema), agents.updateEntry);

@@ -9,6 +9,7 @@ import { Subscription } from '../models/Subscription.js';
 import { ApiError } from '../utils/ApiError.js';
 import { CYCLE_MONTHS } from '../config/constants.js';
 import { addMonths, endOfMonth, startOfDay, startOfMonth, toDateKey } from '../utils/dates.js';
+import { keywordFilter } from '../utils/search.js';
 import * as expenseService from './expenseService.js';
 
 const DAY = 86_400_000;
@@ -104,8 +105,14 @@ export function createSubscriptions(userId, inputs, options) {
  * Active first, then the dearest. A cancelled subscription never outranks one
  * still taking money.
  */
-export async function listSubscriptions(userId, { status = 'all', limit = 50, offset = 0 } = {}) {
-  const filter = { user: userId };
+export async function listSubscriptions(
+  userId,
+  { status = 'all', keywords, limit = 50, offset = 0 } = {}
+) {
+  const filter = {
+    user: userId,
+    ...keywordFilter(['name', 'category', 'note'], keywords)
+  };
   if (status === 'active') filter.endedOn = null;
   if (status === 'cancelled') filter.endedOn = { $ne: null };
 

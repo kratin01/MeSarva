@@ -3,6 +3,7 @@ import { asyncHandler } from '../utils/asyncHandler.js';
 import { investmentInputSchema, investmentUpdateSchema } from '../ai/schemas.js';
 import { readPaging, pageInfo } from '../utils/paging.js';
 import { readRange } from '../utils/range.js';
+import { parseSearchKeywords } from '../utils/search.js';
 import * as investmentService from '../services/investmentService.js';
 
 export const createSchema = investmentInputSchema;
@@ -12,9 +13,10 @@ export const list = asyncHandler(async (req, res) => {
   const { type } = req.query;
   const range = readRange(req.query.range, 'year');
   const { limit, offset } = readPaging(req.query);
+  const keywords = parseSearchKeywords(req.query.search);
 
   const [result, summary] = await Promise.all([
-    investmentService.listInvestments(req.user._id, { range, type, limit, offset }),
+    investmentService.listInvestments(req.user._id, { range, type, keywords, limit, offset }),
     investmentService.summariseInvestments(req.user._id, range)
   ]);
 
