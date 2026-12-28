@@ -67,6 +67,9 @@ export const currencySymbol = (code) =>
 /** Types where a unit count is meaningful, so the form asks for quantity. */
 export const QUANTITY_TYPES = ['stocks'];
 
+/** Mutual fund investment types valued via official AMFI NAVs (`api.mfapi.in`). */
+export const MUTUAL_FUND_TYPES = ['sip', 'mutual_fund', 'liquid_fund'];
+
 /** What the user is aiming for, which sets their calorie and protein targets. */
 export const BODY_GOALS = ['lean', 'normal', 'bulky'];
 

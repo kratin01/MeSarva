@@ -77,6 +77,13 @@ export const holdings = asyncHandler(async (req, res) => {
   res.json(result);
 });
 
+/** Live AMFI NAV valuation, estimated units and XIRR for SIPs and mutual funds. */
+export const sipValuation = asyncHandler(async (req, res) => {
+  const range = readRange(req.query.range, 'all');
+  const result = await investmentService.valueMutualFunds(req.user._id, { range });
+  res.json(result);
+});
+
 export const listPlans = asyncHandler(async (req, res) => {
   const status =
     typeof req.query.status === 'string' && INVESTMENT_PLAN_STATUSES.includes(req.query.status)

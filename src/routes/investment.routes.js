@@ -8,8 +8,9 @@ const router = Router();
 
 router.use(requireAuth);
 router.get('/', investments.list);
-// Before `/:id` so "holdings" and "plans" are not read as an id.
+// Before `/:id` so "holdings", "sip-valuation" and "plans" are not read as an id.
 router.get('/holdings', quoteLimiter, investments.holdings);
+router.get('/sip-valuation', quoteLimiter, investments.sipValuation);
 router.get('/plans', investments.listPlans);
 router.post('/plans', validateBody(investments.createPlanSchema), investments.createPlan);
 router.patch('/plans/:id', validateBody(investments.updatePlanSchema), investments.updatePlan);

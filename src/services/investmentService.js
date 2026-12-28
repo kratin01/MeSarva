@@ -3,10 +3,17 @@ import { Investment } from '../models/Investment.js';
 import { InvestmentPlan } from '../models/InvestmentPlan.js';
 import { ApiError } from '../utils/ApiError.js';
 import { toObjectId } from '../utils/ids.js';
-import { resolveRange, toMonthKey } from '../utils/dates.js';
+import { resolveRange, toDateKey, toMonthKey } from '../utils/dates.js';
 import { keywordFilter } from '../utils/search.js';
-import { INVESTMENT_STATUSES, QUANTITY_TYPES } from '../config/constants.js';
+import { INVESTMENT_STATUSES, MUTUAL_FUND_TYPES, QUANTITY_TYPES } from '../config/constants.js';
 import { getQuotes, resolveSymbol, isValidSymbol } from './marketService.js';
+import {
+  computeXirr,
+  getSchemeHistories,
+  isValidSchemeCode,
+  navForDate,
+  resolveSchemeCode
+} from './mutualFundService.js';
 
 const SEARCH_FIELDS = ['instrument', 'note', 'type', 'status'];
 
@@ -228,6 +235,237 @@ const emptyTotals = (currency) => ({
 });
 
 const round = (n) => Math.round(n * 100) / 100;
+const round4 = (n) => Math.round(n * 10000) / 10000;
+
+/**
+ * Live AMFI NAV valuation for Indian mutual funds and SIPs.
+ *
+ * Groups realised SIP / mutual_fund / liquid_fund rows by recurring plan (when
+ * linked) or by fund name, estimates units per instalment from the allotment-
+ * day AMFI NAV (or uses exact stored `quantity` if present), and calculates
+ * current value, profit/loss and annualised XIRR.
+ */
+export async function valueMutualFunds(userId, { range = 'all' } = {}) {
+  const { from, to, label } = resolveRange(range);
+
+  const [rows, plans] = await Promise.all([
+    Investment.find({
+      user: userId,
+      type: { $in: MUTUAL_FUND_TYPES },
+      date: { $gte: from, $lte: to },
+      ...REALISED_INVESTMENT_FILTER
+    })
+      .sort({ date: 1, _id: 1 })
+      .lean(),
+    InvestmentPlan.find({ user: userId }).lean()
+  ]);
+
+  if (rows.length === 0) {
+    return {
+      range: label,
+      funds: [],
+      totals: {
+        currency: 'INR',
+        counted: 0,
+        unpriced: 0,
+        invested: 0,
+        value: 0,
+        change: 0,
+        changePercent: 0,
+        xirr: null
+      },
+      checkedAt: new Date().toISOString()
+    };
+  }
+
+  const planById = new Map(plans.map((p) => [String(p._id), p]));
+  const groups = new Map();
+
+  for (const row of rows) {
+    const linkedPlan = row.plan ? planById.get(String(row.plan)) : null;
+    const displayName =
+      linkedPlan?.instrument?.trim() ||
+      linkedPlan?.name?.trim() ||
+      row.instrument?.trim() ||
+      'Unnamed fund';
+    const key = linkedPlan
+      ? `plan:${String(linkedPlan._id)}`
+      : `fund:${displayName.toLowerCase()}`;
+
+    let group = groups.get(key);
+    if (!group) {
+      group = {
+        key,
+        name: linkedPlan?.name?.trim() || displayName,
+        instrument: displayName,
+        planId: linkedPlan ? String(linkedPlan._id) : null,
+        schemeCode: isValidSchemeCode(linkedPlan?.symbol)
+          ? String(linkedPlan.symbol).trim()
+          : isValidSchemeCode(row.symbol)
+            ? String(row.symbol).trim()
+            : '',
+        rows: []
+      };
+      groups.set(key, group);
+    } else if (!group.schemeCode && isValidSchemeCode(row.symbol)) {
+      group.schemeCode = String(row.symbol).trim();
+    }
+    group.rows.push(row);
+  }
+
+  // Resolve missing AMFI scheme codes in parallel and remember them on the plan
+  // or first row so future refreshes skip search.
+  const groupList = [...groups.values()];
+  await Promise.all(
+    groupList.map(async (group) => {
+      if (isValidSchemeCode(group.schemeCode)) return;
+      if (!group.instrument || group.instrument === 'Unnamed fund') return;
+      const code = await resolveSchemeCode(group.instrument);
+      if (!code) return;
+      group.schemeCode = code;
+      if (group.planId) {
+        await InvestmentPlan.updateOne(
+          { _id: group.planId, user: userId },
+          { $set: { symbol: code } }
+        ).catch(() => {});
+      } else if (group.rows[0]?._id) {
+        await Investment.updateOne(
+          { _id: group.rows[0]._id, user: userId },
+          { $set: { symbol: code } }
+        ).catch(() => {});
+      }
+    })
+  );
+
+  const histories = await getSchemeHistories(groupList.map((g) => g.schemeCode));
+
+  const portfolioFlows = [];
+  let latestPortfolioDate = null;
+  let totalInvested = 0;
+  let totalValue = 0;
+  let counted = 0;
+  let unpriced = 0;
+
+  const funds = groupList.map((group) => {
+    const invested = round(group.rows.reduce((sum, r) => sum + (Number(r.amount) || 0), 0));
+    const history = group.schemeCode ? histories.get(group.schemeCode) ?? null : null;
+
+    if (!history) {
+      unpriced += 1;
+      return {
+        key: group.key,
+        name: group.name,
+        planId: group.planId,
+        schemeCode: group.schemeCode,
+        schemeName: '',
+        fundHouse: '',
+        category: '',
+        instalments: group.rows.length,
+        invested,
+        units: null,
+        unitsEstimated: false,
+        avgNav: null,
+        latestNav: null,
+        latestNavDate: null,
+        value: null,
+        change: null,
+        changePercent: null,
+        xirr: null,
+        priced: false
+      };
+    }
+
+    let units = 0;
+    let unitsEstimated = false;
+    const cashflows = [];
+
+    for (const row of group.rows) {
+      const amt = Number(row.amount) || 0;
+      const dateKey = toDateKey(row.date);
+      if (row.quantity && row.quantity > 0) {
+        units += Number(row.quantity);
+      } else {
+        const navPoint = navForDate(history, dateKey);
+        if (navPoint && navPoint.nav > 0) {
+          units += amt / navPoint.nav;
+          unitsEstimated = true;
+        }
+      }
+      if (amt > 0) {
+        cashflows.push({ date: `${dateKey}T12:00:00Z`, amount: -amt });
+        portfolioFlows.push({ date: `${dateKey}T12:00:00Z`, amount: -amt });
+      }
+    }
+
+    const latestNav = history.latest.nav;
+    const latestNavDate = history.latest.dateKey;
+    const value = round(units * latestNav);
+    const change = round(value - invested);
+    const changePercent = invested > 0 ? round((change / invested) * 100) : 0;
+    const avgNav = units > 0 ? round4(invested / units) : null;
+
+    cashflows.push({ date: `${latestNavDate}T12:00:00Z`, amount: value });
+    const xirr = computeXirr(cashflows);
+
+    if (!latestPortfolioDate || latestNavDate > latestPortfolioDate) {
+      latestPortfolioDate = latestNavDate;
+    }
+
+    counted += 1;
+    totalInvested = round(totalInvested + invested);
+    totalValue = round(totalValue + value);
+
+    return {
+      key: group.key,
+      name: group.name,
+      planId: group.planId,
+      schemeCode: history.schemeCode,
+      schemeName: history.schemeName,
+      fundHouse: history.fundHouse,
+      category: history.category,
+      instalments: group.rows.length,
+      invested,
+      units: round4(units),
+      unitsEstimated,
+      avgNav,
+      latestNav: round4(latestNav),
+      latestNavDate,
+      value,
+      change,
+      changePercent,
+      xirr,
+      priced: true
+    };
+  });
+
+  funds.sort((a, b) => Number(b.priced) - Number(a.priced) || b.invested - a.invested);
+
+  const portfolioXirr =
+    counted > 0 && latestPortfolioDate
+      ? computeXirr([
+          ...portfolioFlows,
+          { date: `${latestPortfolioDate}T12:00:00Z`, amount: totalValue }
+        ])
+      : null;
+
+  const totalChange = round(totalValue - totalInvested);
+
+  return {
+    range: label,
+    funds,
+    totals: {
+      currency: 'INR',
+      counted,
+      unpriced,
+      invested: totalInvested,
+      value: totalValue,
+      change: totalChange,
+      changePercent: totalInvested > 0 ? round((totalChange / totalInvested) * 100) : 0,
+      xirr: portfolioXirr
+    },
+    checkedAt: new Date().toISOString()
+  };
+}
 
 /**
  * Realised contributed total, allocation by type, month-by-month series, plus
