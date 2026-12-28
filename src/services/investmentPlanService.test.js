@@ -17,7 +17,7 @@ const {
   recordPlanInstalment,
   summarisePlans
 } = await import('./investmentPlanService.js');
-const { summariseInvestments } = await import('./investmentService.js');
+const { createInvestment, summariseInvestments, updateInvestment } = await import('./investmentService.js');
 const { summariseMonth } = await import('./reviewService.js');
 const { planSchema } = await import('../ai/schemas.js');
 const { buildPlannerPrompt } = await import('../ai/prompts.js');
@@ -142,15 +142,15 @@ test('describePlan, summarisePlans and recordPlanInstalment manage lifecycle wit
   assert.equal(summary.upcomingCount, 1);
   assert.equal(summary.upcoming[0].amount, 5500);
 
-  // Transition an existing pending instalment for 2027-01-05 to successful in place
+  // Transition an existing due/past pending instalment (2026-12-05) to successful in place
   let savedRow = false;
   const pendingRow = {
     _id: 'inv-9',
     plan: planId,
-    amount: 5500,
+    amount: 5000,
     status: 'pending',
-    scheduledFor: '2027-01-05',
-    date: new Date(2027, 0, 5, 12),
+    scheduledFor: '2026-12-05',
+    date: new Date(2026, 11, 5, 12),
     note: '',
     save: async () => { savedRow = true; }
   };
@@ -158,7 +158,7 @@ test('describePlan, summarisePlans and recordPlanInstalment manage lifecycle wit
   mock.method(Investment, 'find', async () => [pendingRow]);
 
   const res = await recordPlanInstalment(userId, planId, {
-    scheduledFor: '2027-01-05',
+    scheduledFor: '2026-12-05',
     status: 'successful'
   });
   assert.equal(res.updated, true);
@@ -167,8 +167,14 @@ test('describePlan, summarisePlans and recordPlanInstalment manage lifecycle wit
 
   // Re-recording the same cycle as successful rejects with 409 Conflict
   await assert.rejects(
-    () => recordPlanInstalment(userId, planId, { scheduledFor: '2027-01-05', status: 'successful' }),
+    () => recordPlanInstalment(userId, planId, { scheduledFor: '2026-12-05', status: 'successful' }),
     /already marked successful/
+  );
+
+  // Marking a future cycle (2027-01-05) as successful rejects with 400 Bad Request
+  await assert.rejects(
+    () => recordPlanInstalment(userId, planId, { scheduledFor: '2027-01-05', status: 'successful' }),
+    /future-dated investment cannot be marked "successful"/
   );
 });
 
@@ -277,7 +283,7 @@ test('AI planner prompt, planSchema and investmentAgent handle recurring SIP pla
   assert.equal(createdInput.plan, planId);
 });
 
-test('handles Groww 30-day initial gap via firstDeductionOn, automatic 21-day gap guard and skippedCycles', () => {
+test('handles Groww 30-day initial gap via firstDeductionOn, automatic 30-day gap guard and skippedCycles', () => {
   const now = new Date(2026, 11, 28, 12, 0, 0); // 28 Dec 2026
 
   // Plan A: existing ₹8,000 SIP due on 30 Dec 2026
@@ -342,4 +348,94 @@ test('handles Groww 30-day initial gap via firstDeductionOn, automatic 21-day ga
   );
   assert.equal(growwSkipped.nextScheduledFor, '2027-02-04');
   assert.equal(summarisePlans([describedDec, growwSkipped], [], now).dueInNext30Days, 8000);
+
+  // Groww 30-day initial gap exact boundary:
+  // Paid 1st instalment on 10 Dec 2026 -> 4 Jan 2027 is 25 days (< 30) -> must skip to 4 Feb 2027!
+  const dec10Start = describePlan(
+    { ...growwAutoPlan, startedOn: new Date(2026, 11, 10, 12, 0, 0) },
+    [{ _id: 'i2', plan: growwAutoPlan._id, amount: 10000, status: 'successful', date: new Date(2026, 11, 10, 12, 0, 0) }],
+    now
+  );
+  assert.equal(dec10Start.nextScheduledFor, '2027-02-04');
+
+  // Regular subsequent monthly cycles (Feb 4 -> Mar 4 is 28 days) must NOT be skipped!
+  const febNow = new Date(2027, 1, 10, 12, 0, 0); // 10 Feb 2027
+  const afterSecond = describePlan(
+    growwAutoPlan,
+    [
+      { _id: 'i1', plan: growwAutoPlan._id, amount: 10000, status: 'successful', date: new Date(2026, 11, 28, 12, 0, 0) },
+      { _id: 'i2', plan: growwAutoPlan._id, amount: 10000, status: 'successful', scheduledFor: '2027-02-04', date: new Date(2027, 1, 4, 12, 0, 0) }
+    ],
+    febNow
+  );
+  assert.equal(afterSecond.nextScheduledFor, '2027-03-04');
+});
+
+test('blocks future-dated successful payments on write and excludes any existing future rows from realised totals', async () => {
+  const futureDate = new Date(Date.now() + 7 * 86_400_000);
+
+  await assert.rejects(
+    () =>
+      createInvestment(userId, {
+        amount: 2000,
+        type: 'sip',
+        instrument: 'Parag Parikh',
+        status: 'successful',
+        date: futureDate
+      }),
+    /future-dated investment cannot be marked "successful"/
+  );
+
+  // Updating an existing scheduled future row to successful also rejects
+  mock.method(Investment, 'findOne', () => ({
+    lean: async () => ({
+      _id: 'inv-fut',
+      user: userId,
+      amount: 2000,
+      status: 'scheduled',
+      date: futureDate
+    })
+  }));
+  await assert.rejects(
+    () => updateInvestment(userId, 'inv-fut', { status: 'successful' }),
+    /future-dated investment cannot be marked "successful"/
+  );
+
+  // Even if a pre-existing future row in MongoDB has status='successful', realised totals exclude it!
+  const todayNow = new Date(2026, 11, 28, 12, 0, 0);
+  mock.method(Investment, 'find', () => ({
+    lean: async () => [
+      { amount: 2000, type: 'sip', instrument: 'Parag Parikh', status: 'successful', date: new Date(2026, 11, 28, 12) },
+      { amount: 2000, type: 'sip', instrument: 'Parag Parikh', status: 'successful', date: new Date(2027, 0, 4, 12) }
+    ]
+  }));
+  const summary = await summariseInvestments(userId, 'all', { now: todayNow });
+  assert.equal(summary.total, 2000);
+  assert.equal(summary.count, 1);
+  const byStatus = Object.fromEntries(summary.byStatus.map((s) => [s.status, s]));
+  assert.equal(byStatus.successful.amount, 2000);
+  assert.equal(byStatus.scheduled.amount, 2000);
+});
+
+test('projectedHorizonTotal excludes skippedCycles accurately', () => {
+  const threeMonthSip = {
+    _id: planId,
+    name: 'Short SIP',
+    instrument: 'Parag Parikh',
+    type: 'sip',
+    amount: 2000,
+    frequency: 'monthly',
+    deductionDay: 5,
+    stepUpPercent: 0,
+    horizonMonths: 3,
+    startedOn: new Date(2026, 11, 5, 12, 0, 0),
+    skippedCycles: [],
+    status: 'active',
+    endedOn: null
+  };
+  assert.equal(projectedHorizonTotal(threeMonthSip), 6000);
+  assert.equal(
+    projectedHorizonTotal({ ...threeMonthSip, skippedCycles: ['2027-01-05'] }),
+    4000
+  );
 });

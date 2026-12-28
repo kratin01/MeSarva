@@ -94,6 +94,12 @@ export const INVESTMENT_PLAN_FREQUENCIES = ['weekly', 'monthly', 'quarterly', 'y
 /** Lifecycle of a recurring investment plan. */
 export const INVESTMENT_PLAN_STATUSES = ['active', 'paused', 'completed', 'cancelled'];
 
+/**
+ * Minimum gap in days between a monthly SIP's first instalment and its first
+ * recurring auto-debit (matches Groww / NACH 30-day mandate registration gap).
+ */
+export const INITIAL_SIP_GAP_DAYS = 30;
+
 /** `custom` covers every user-defined agent, whatever they named it. */
 export const AGENTS = ['expense', 'health', 'investment', 'subscription', 'profile', 'custom'];
 

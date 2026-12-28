@@ -9,19 +9,22 @@
 import { InvestmentPlan } from '../models/InvestmentPlan.js';
 import { Investment } from '../models/Investment.js';
 import { ApiError } from '../utils/ApiError.js';
-import { CYCLE_MONTHS, INVESTMENT_PLAN_STATUSES } from '../config/constants.js';
+import {
+  CYCLE_MONTHS,
+  INITIAL_SIP_GAP_DAYS,
+  INVESTMENT_PLAN_STATUSES
+} from '../config/constants.js';
 import { addDays, addMonths, startOfDay, toDateKey } from '../utils/dates.js';
 import { keywordFilter } from '../utils/search.js';
+import {
+  assertValidPaymentDateStatus,
+  isFuturePaymentDate,
+  isRealisedInvestment
+} from './investmentService.js';
 
 const DAY_MS = 86_400_000;
 const LOOKBACK_DUE_DAYS = 7;
 const UPCOMING_WINDOW_DAYS = 30;
-/**
- * Minimum days between an already-recorded instalment and the next monthly
- * auto-debit cycle (prevents e.g. an initial Dec 28 Groww SIP payment from
- * immediately forecasting another debit 7 days later on Jan 4).
- */
-const MIN_MONTHLY_CYCLE_GAP_DAYS = 21;
 const MAX_PROJECTION_CYCLES = 2600;
 const round = (n) => Math.round((n ?? 0) * 100) / 100;
 
@@ -102,16 +105,22 @@ export function advanceCycleDate(currentDate, frequency, deductionDay) {
   return clampedMonthDate(year, month, deductionDay ?? currentDate.getDate());
 }
 
-/** Total planned contributions across the entire `horizonMonths` (with annual step-ups). */
+/**
+ * Total planned contributions across the entire `horizonMonths` (with annual
+ * step-ups), excluding any cycles explicitly listed in `plan.skippedCycles`.
+ */
 export function projectedHorizonTotal(plan) {
   if (!plan.horizonMonths) return null;
   const end = planEndsOn(plan);
-  const day = plan.deductionDay ?? startOfDay(plan.startedOn).getDate();
+  const day = plan.deductionDay ?? startOfDay(plan.firstDeductionOn || plan.startedOn).getDate();
+  const skipped = new Set(plan.skippedCycles ?? []);
   let cursor = firstCycleDate(plan);
   let total = 0;
   let count = 0;
   while (startOfDay(cursor) < end && count < MAX_PROJECTION_CYCLES) {
-    total += amountForCycle(plan, cursor);
+    if (!skipped.has(toDateKey(cursor))) {
+      total += amountForCycle(plan, cursor);
+    }
     count += 1;
     cursor = advanceCycleDate(cursor, plan.frequency, day);
   }
@@ -123,10 +132,11 @@ export function projectedHorizonTotal(plan) {
  *
  * - Skips cycles already recorded (`recordedCycleKeys`) or explicitly skipped
  *   (`plan.skippedCycles`).
- * - For monthly plans, also skips a candidate cycle that falls fewer than
- *   `MIN_MONTHLY_CYCLE_GAP_DAYS` after an already-recorded instalment's actual
- *   payment date (handles Groww/broker initial 30-day mandate gaps automatically
- *   when the user records their first payment on signup day).
+ * - Enforces Groww / NACH's 30-day minimum initial gap (`INITIAL_SIP_GAP_DAYS`)
+ *   between the 1st (initial) instalment and the 2nd (first recurring auto-
+ *   debit) on monthly plans when `firstDeductionOn` was not explicitly set.
+ *   Subsequent regular monthly cycles (e.g. Feb 4 -> Mar 4, 28 days) are never
+ *   skipped.
  * - Looks up to `LOOKBACK_DUE_DAYS` before `now` so a recently due instalment
  *   still surfaces as due until recorded.
  */
@@ -138,6 +148,13 @@ export function nextDeductionFor(plan, recordedCycleKeys, now = new Date(), sett
   const day = plan.deductionDay ?? startOfDay(plan.firstDeductionOn || plan.startedOn).getDate();
   const skipped = new Set(plan.skippedCycles ?? []);
 
+  // The 30-day broker gap applies specifically between the 1st (initial)
+  // instalment and the 2nd instalment (not between subsequent 28-day Feb->Mar cycles).
+  const initialPaymentDate =
+    plan.frequency === 'monthly' && !plan.firstDeductionOn && settledDates.length === 1
+      ? settledDates[0]
+      : null;
+
   let cursor = firstCycleDate(plan);
   let guard = 0;
   while (guard < MAX_PROJECTION_CYCLES) {
@@ -145,14 +162,19 @@ export function nextDeductionFor(plan, recordedCycleKeys, now = new Date(), sett
     const cursorDay = startOfDay(cursor);
     if (end && cursorDay >= end) return null;
     const key = toDateKey(cursor);
-    const tooCloseAfterPrior =
-      plan.frequency === 'monthly' &&
-      settledDates.some((d) => {
-        const diffDays = Math.round((cursorDay.getTime() - d.getTime()) / DAY_MS);
-        return diffDays >= 0 && diffDays < MIN_MONTHLY_CYCLE_GAP_DAYS;
-      });
+    const insideInitialBrokerGap =
+      initialPaymentDate !== null &&
+      (() => {
+        const diffDays = Math.round((cursorDay.getTime() - initialPaymentDate.getTime()) / DAY_MS);
+        return diffDays >= 0 && diffDays < INITIAL_SIP_GAP_DAYS;
+      })();
 
-    if (cursorDay >= floor && !recordedCycleKeys.has(key) && !skipped.has(key) && !tooCloseAfterPrior) {
+    if (
+      cursorDay >= floor &&
+      !recordedCycleKeys.has(key) &&
+      !skipped.has(key) &&
+      !insideInitialBrokerGap
+    ) {
       const inDays = Math.round((cursorDay.getTime() - today.getTime()) / DAY_MS);
       return {
         date: cursor,
@@ -194,14 +216,16 @@ export function describePlan(plan, linkedRows = [], now = new Date()) {
   let realisedTotal = 0;
 
   for (const row of linkedRows) {
-    const status = row.status || 'successful';
-    if (Object.hasOwn(counts, status)) counts[status] += 1;
-    if (status === 'successful') realisedTotal += Number(row.amount) || 0;
+    const rawStatus = row.status || 'successful';
+    const effectiveStatus =
+      rawStatus === 'successful' && isFuturePaymentDate(row.date, now) ? 'scheduled' : rawStatus;
+    if (Object.hasOwn(counts, effectiveStatus)) counts[effectiveStatus] += 1;
+    if (isRealisedInvestment(row, now)) realisedTotal += Number(row.amount) || 0;
     const cycleKey = row.scheduledFor || toDateKey(row.date);
     // Any recorded non-scheduled row (or already-scheduled row) claims that cycle key.
     if (cycleKey) recordedCycleKeys.add(cycleKey);
-    // For monthly gap detection, track active/realised payment dates when not explicitly tied to an older scheduled cycle.
-    if (['successful', 'pending', 'scheduled'].includes(status) && row.date) {
+    // Track actual payment/scheduled dates for the initial 30-day broker gap check.
+    if (['successful', 'pending', 'scheduled'].includes(effectiveStatus) && row.date) {
       settledDates.push(startOfDay(row.date));
     }
   }
@@ -228,6 +252,7 @@ export function describePlan(plan, linkedRows = [], now = new Date()) {
       pendingCount: counts.pending,
       failedCount: counts.failed,
       refundedCount: counts.refunded,
+      skippedCount: (plain.skippedCycles ?? []).length,
       realisedTotal: round(realisedTotal),
       remainingMonths: remainingMonthsOf(endsOn, now)
     }
@@ -377,7 +402,10 @@ export function summarisePlans(describedPlans, linkedInvestments = [], now = new
   const planNameById = new Map(describedPlans.map((p) => [String(p._id), p.name]));
   const today = startOfDay(now);
   for (const row of linkedInvestments) {
-    if (row.status !== 'scheduled' && row.status !== 'pending') continue;
+    const rawStatus = row.status || 'successful';
+    const effStatus =
+      rawStatus === 'successful' && isFuturePaymentDate(row.date, now) ? 'scheduled' : rawStatus;
+    if (effStatus !== 'scheduled' && effStatus !== 'pending') continue;
     const on = new Date(row.date);
     const inDays = Math.round((startOfDay(on).getTime() - today.getTime()) / DAY_MS);
     if (inDays > UPCOMING_WINDOW_DAYS) continue;
@@ -391,7 +419,7 @@ export function summarisePlans(describedPlans, linkedInvestments = [], now = new
       scheduledFor: row.scheduledFor || toDateKey(on),
       on,
       inDays,
-      status: row.status
+      status: effStatus
     });
   }
 
@@ -505,6 +533,8 @@ export async function recordPlanInstalment(userId, planId, input = {}, { source 
         : now;
   const scheduledFor = input.scheduledFor || toDateKey(cycleDate);
   const status = input.status ?? 'successful';
+  const paymentDate = input.date ? new Date(input.date) : cycleDate;
+  assertValidPaymentDateStatus(paymentDate, status, now);
   const computedAmount = input.amount ?? amountForCycle(plan, cycleDate);
 
   const existing = linked.find(

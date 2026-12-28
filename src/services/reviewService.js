@@ -388,7 +388,7 @@ function summariseFood(days, meals, user) {
 }
 
 function summariseInvesting(investments) {
-  const realised = investments.filter(isRealisedInvestment);
+  const realised = investments.filter((row) => isRealisedInvestment(row));
   const total = sum(realised, (row) => row.amount);
   const byType = [...groupBy(realised, (row) => row.type).entries()]
     .map(([type, rows]) => {

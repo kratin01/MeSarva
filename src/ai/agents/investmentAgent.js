@@ -49,10 +49,18 @@ export const investmentAgent = {
         const matched = lookupName
           ? await investmentPlanService.findMatchingPlan(userId, lookupName)
           : null;
+        const parsedDate = parseDraftDate(rest.date);
+        // Never allow an AI-extracted future payment date to land as `successful`.
+        const safeStatus =
+          investmentService.isFuturePaymentDate(parsedDate) &&
+          (!rest.status || ['successful', 'failed', 'refunded'].includes(rest.status))
+            ? 'scheduled'
+            : rest.status;
         valid.push({
           ...rest,
+          status: safeStatus,
           plan: matched ? String(matched._id) : null,
-          date: parseDraftDate(rest.date)
+          date: parsedDate
         });
       } else {
         rejected.push(draft);

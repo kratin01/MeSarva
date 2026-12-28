@@ -165,7 +165,7 @@ async function investedBetween(userId, from, to) {
     {
       $match: {
         user: userId,
-        date: { $gte: from, $lte: to },
+        date: investmentService.realisedDateBounds(from, to),
         ...investmentService.REALISED_INVESTMENT_FILTER
       }
     },

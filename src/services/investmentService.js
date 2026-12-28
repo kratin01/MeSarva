@@ -3,7 +3,7 @@ import { Investment } from '../models/Investment.js';
 import { InvestmentPlan } from '../models/InvestmentPlan.js';
 import { ApiError } from '../utils/ApiError.js';
 import { toObjectId } from '../utils/ids.js';
-import { resolveRange, toDateKey, toMonthKey } from '../utils/dates.js';
+import { endOfDay, resolveRange, toDateKey, toMonthKey } from '../utils/dates.js';
 import { keywordFilter } from '../utils/search.js';
 import { INVESTMENT_STATUSES, MUTUAL_FUND_TYPES, QUANTITY_TYPES } from '../config/constants.js';
 import { getQuotes, resolveSymbol, isValidSymbol } from './marketService.js';
@@ -17,18 +17,50 @@ import {
 
 const SEARCH_FIELDS = ['instrument', 'note', 'type', 'status'];
 
+/** Statuses that represent an already-attempted/settled payment (invalid for future dates). */
+const SETTLED_STATUSES = new Set(['successful', 'failed', 'refunded']);
+
+/** True when `value` falls on a calendar day strictly after `now` (in server timezone). */
+export function isFuturePaymentDate(value, now = new Date()) {
+  if (!value) return false;
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) return false;
+  const ref = now instanceof Date && !Number.isNaN(now.getTime()) ? now : new Date();
+  return toDateKey(parsed) > toDateKey(ref);
+}
+
+/** Rejects marking a future-dated investment as successful, failed or refunded. */
+export function assertValidPaymentDateStatus(date, status = 'successful', now = new Date()) {
+  const effectiveStatus = status || 'successful';
+  if (SETTLED_STATUSES.has(effectiveStatus) && isFuturePaymentDate(date, now)) {
+    throw ApiError.badRequest(
+      `A future-dated investment cannot be marked "${effectiveStatus}" yet. Use "scheduled" until the payment date arrives.`
+    );
+  }
+}
+
 /**
  * Legacy investments stored before payment lifecycle tracking have no `status`
- * field and are treated as `successful` (realised). Scheduled, pending, failed
- * and refunded instalments are excluded from realised investment totals.
+ * field and are treated as `successful` (realised). Scheduled, pending, failed,
+ * refunded AND any future-dated entries are excluded from realised totals.
  */
 export const REALISED_INVESTMENT_FILTER = {
   $or: [{ status: 'successful' }, { status: { $exists: false } }, { status: null }]
 };
 
-export const isRealisedInvestment = (row) => !row?.status || row.status === 'successful';
+export const realisedDateBounds = (from, to, now = new Date()) => {
+  const cap = endOfDay(now);
+  return { $gte: from, $lte: to > cap ? cap : to };
+};
+
+export const isRealisedInvestment = (row, now = new Date()) =>
+  (!row?.status || row.status === 'successful') && !isFuturePaymentDate(row?.date, now);
 
 export async function createInvestment(userId, input, { source = 'manual', agentRun = null } = {}) {
+  const status = input.status ?? 'successful';
+  const date = input.date ?? new Date();
+  assertValidPaymentDateStatus(date, status);
+
   let planId = null;
   if (input.plan) {
     const owned = await InvestmentPlan.findOne({ _id: input.plan, user: userId }).lean();
@@ -43,11 +75,11 @@ export async function createInvestment(userId, input, { source = 'manual', agent
     instrument: input.instrument ?? '',
     quantity: input.quantity ?? null,
     symbol: input.symbol ?? '',
-    status: input.status ?? 'successful',
+    status,
     plan: planId,
     scheduledFor: input.scheduledFor ?? '',
     note: input.note ?? '',
-    date: input.date ?? new Date(),
+    date,
     source,
     agentRun
   });
@@ -72,7 +104,19 @@ export async function listInvestments(
   if (amount) filter.amount = amount;
   if (status && status !== 'all' && INVESTMENT_STATUSES.includes(status)) {
     if (status === 'successful') {
+      filter.date = realisedDateBounds(from, to);
       filter.$and = [...(filter.$and ?? []), REALISED_INVESTMENT_FILTER];
+    } else if (status === 'scheduled') {
+      const cap = endOfDay(new Date());
+      filter.$and = [
+        ...(filter.$and ?? []),
+        {
+          $or: [
+            { status: 'scheduled' },
+            { $and: [REALISED_INVESTMENT_FILTER, { date: { $gt: cap } }] }
+          ]
+        }
+      ];
     } else {
       filter.status = status;
     }
@@ -86,12 +130,18 @@ export async function listInvestments(
     Investment.countDocuments(filter)
   ]);
 
-  const items = rawItems.map((row) => ({
-    ...row,
-    status: row.status || 'successful',
-    plan: row.plan ?? null,
-    scheduledFor: row.scheduledFor ?? ''
-  }));
+  const now = new Date();
+  const items = rawItems.map((row) => {
+    const stored = row.status || 'successful';
+    const effective =
+      stored === 'successful' && isFuturePaymentDate(row.date, now) ? 'scheduled' : stored;
+    return {
+      ...row,
+      status: effective,
+      plan: row.plan ?? null,
+      scheduledFor: row.scheduledFor ?? ''
+    };
+  });
 
   return { items, total };
 }
@@ -103,9 +153,16 @@ export async function deleteInvestment(userId, id) {
 }
 
 export async function updateInvestment(userId, id, input) {
+  const existing = await Investment.findOne({ _id: id, user: userId }).lean();
+  if (!existing) throw ApiError.notFound('Investment not found');
+
   const changes = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined)
   );
+  const nextDate = changes.date !== undefined ? changes.date : existing.date;
+  const nextStatus = changes.status !== undefined ? changes.status : (existing.status || 'successful');
+  assertValidPaymentDateStatus(nextDate, nextStatus);
+
   if (changes.plan) {
     const owned = await InvestmentPlan.findOne({ _id: changes.plan, user: userId }).lean();
     if (!owned) throw ApiError.notFound('Investment plan not found');
@@ -134,7 +191,7 @@ export async function valueHoldings(userId, { range = 'all', currency = 'INR' } 
     user: userId,
     type: { $in: QUANTITY_TYPES },
     quantity: { $gt: 0 },
-    date: { $gte: from, $lte: to },
+    date: realisedDateBounds(from, to),
     ...REALISED_INVESTMENT_FILTER
   })
     .sort({ date: -1 })
@@ -252,7 +309,7 @@ export async function valueMutualFunds(userId, { range = 'all' } = {}) {
     Investment.find({
       user: userId,
       type: { $in: MUTUAL_FUND_TYPES },
-      date: { $gte: from, $lte: to },
+      date: realisedDateBounds(from, to),
       ...REALISED_INVESTMENT_FILTER
     })
       .sort({ date: 1, _id: 1 })
@@ -472,8 +529,8 @@ export async function valueMutualFunds(userId, { range = 'all' } = {}) {
  * a separate `byStatus` breakdown so scheduled, pending, failed and refunded
  * payments never distort realised totals while staying visible.
  */
-export async function summariseInvestments(userId, range = 'year', { keywords, amount } = {}) {
-  const { from, to, label } = resolveRange(range);
+export async function summariseInvestments(userId, range = 'year', { keywords, amount, now = new Date() } = {}) {
+  const { from, to, label } = resolveRange(range, now);
 
   const allRows = await Investment.find({
     user: toObjectId(userId),
@@ -490,14 +547,18 @@ export async function summariseInvestments(userId, range = 'year', { keywords, a
   let count = 0;
 
   for (const row of allRows) {
-    const status = row.status || 'successful';
+    const rawStatus = row.status || 'successful';
+    // Future-dated rows marked successful before this guard existed are treated
+    // as scheduled in summaries so realised totals can never be inflated.
+    const effectiveStatus =
+      rawStatus === 'successful' && isFuturePaymentDate(row.date, now) ? 'scheduled' : rawStatus;
     const amt = Number(row.amount) || 0;
-    const bucket = statusMap.get(status) ?? { status, amount: 0, count: 0 };
+    const bucket = statusMap.get(effectiveStatus) ?? { status: effectiveStatus, amount: 0, count: 0 };
     bucket.amount = round(bucket.amount + amt);
     bucket.count += 1;
-    statusMap.set(status, bucket);
+    statusMap.set(effectiveStatus, bucket);
 
-    if (!isRealisedInvestment(row)) continue;
+    if (!isRealisedInvestment(row, now)) continue;
 
     total = round(total + amt);
     count += 1;
@@ -533,12 +594,13 @@ export async function summariseInvestments(userId, range = 'year', { keywords, a
   };
 }
 
-export async function totalBetween(userId, from, to) {
+export async function totalBetween(userId, from, to, now = new Date()) {
+  const upper = to > endOfDay(now) ? endOfDay(now) : to;
   const [row] = await Investment.aggregate([
     {
       $match: {
         user: toObjectId(userId),
-        date: { $gte: from, $lte: to },
+        date: { $gte: from, $lte: upper },
         ...REALISED_INVESTMENT_FILTER
       }
     },

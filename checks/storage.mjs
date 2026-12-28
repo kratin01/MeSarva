@@ -119,6 +119,7 @@ try {
   });
   await investmentPlans.recordPlanInstalment(user, sipPlan._id, {
     status: 'failed',
+    date: new Date(),
     note: secret
   });
   assert.equal((await investments.summariseInvestments(user)).total, 1500);
