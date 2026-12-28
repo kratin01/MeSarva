@@ -9,6 +9,22 @@ const router = Router();
 router.get('/providers', auth.providers);
 router.post('/register', authLimiter, validateBody(auth.registerSchema), auth.register);
 router.post('/login', authLimiter, validateBody(auth.loginSchema), auth.login);
+router.post('/verify-email', authLimiter, validateBody(auth.verifyEmailSchema), auth.verifyEmail);
+router.post('/resend-code', authLimiter, validateBody(auth.resendCodeSchema), auth.resendCode);
+router.post(
+  '/forgot-password',
+  authLimiter,
+  validateBody(auth.forgotPasswordSchema),
+  auth.forgotPassword
+);
+router.post(
+  '/reset-password',
+  authLimiter,
+  validateBody(auth.resetPasswordSchema),
+  auth.resetPassword
+);
+router.get('/unsubscribe', auth.unsubscribeUpdates);
+router.post('/unsubscribe', auth.unsubscribeUpdates);
 router.post('/google', authLimiter, validateBody(auth.googleSchema), auth.googleSignIn);
 router.get('/me', requireAuth, auth.me);
 router.patch('/me', requireAuth, validateBody(auth.updateProfileSchema), auth.updateProfile);

@@ -68,6 +68,12 @@ async function main() {
       logger.warn('Google sign-in disabled because GOOGLE_CLIENT_ID is not set.');
     }
 
+    if (env.emailEnabled) {
+      logger.info(`Transactional email enabled via Resend (${env.emailFrom})`);
+    } else {
+      logger.warn('Email verification and password reset off because RESEND_API_KEY is not set.');
+    }
+
     logger.info(
       env.TAVILY_API_KEY
         ? 'Web search for Overview insights enabled (Tavily)'

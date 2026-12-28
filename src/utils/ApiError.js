@@ -20,8 +20,8 @@ export class ApiError extends Error {
     return new ApiError(401, message);
   }
 
-  static forbidden(message = 'Not allowed') {
-    return new ApiError(403, message);
+  static forbidden(message = 'Not allowed', details) {
+    return new ApiError(403, message, details);
   }
 
   static notFound(message = 'Not found') {
@@ -30,6 +30,10 @@ export class ApiError extends Error {
 
   static conflict(message = 'Already exists') {
     return new ApiError(409, message);
+  }
+
+  static tooManyRequests(message = 'Too many requests', details) {
+    return new ApiError(429, message, details);
   }
 
   static unavailable(message = 'Service unavailable', details) {

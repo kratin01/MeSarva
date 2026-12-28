@@ -15,6 +15,7 @@
     "test:storage": "node checks/storage.mjs",
     "storage": "node src/scripts/storage.js",
     "investigate": "node src/scripts/investigate.js",
+    "mail:update": "node src/scripts/sendUpdate.js",
     "seed": "node src/scripts/seed.js",
     "migrate:conversations": "node src/scripts/migrateConversations.js",
     "migrate:google-index": "node src/scripts/fixGoogleIdIndex.js"

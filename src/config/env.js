@@ -86,7 +86,17 @@ const schema = z.object({
   LLM_TIMEOUT_MS: z.coerce.number().int().positive().default(45000),
 
   /** Web search for the Overview insight agent (tavily.com). Blank = no web search. */
-  TAVILY_API_KEY: z.string().default('')
+  TAVILY_API_KEY: z.string().default(''),
+
+  /**
+   * Transactional email via Resend (resend.com). Blank turns email verification
+   * and password reset off cleanly so local dev and tests work without a key.
+   */
+  RESEND_API_KEY: z.string().default(''),
+  EMAIL_FROM: z.string().default('MeSarva <auth@mesarva.com>'),
+  EMAIL_UPDATES_FROM: z.string().default('MeSarva <hello@mesarva.com>'),
+  EMAIL_REPLY_TO: z.string().default('hello@mesarva.com'),
+  PUBLIC_APP_URL: z.string().default('https://mesarva.com')
 });
 
 const parsed = schema.safeParse(process.env);
@@ -105,6 +115,12 @@ export const env = Object.freeze({
   isProd: raw.NODE_ENV === 'production',
   googleClientId: raw.GOOGLE_CLIENT_ID.trim(),
   googleEnabled: raw.GOOGLE_CLIENT_ID.trim().length > 0,
+  resendApiKey: raw.RESEND_API_KEY.trim(),
+  emailEnabled: raw.RESEND_API_KEY.trim().length > 0,
+  emailFrom: raw.EMAIL_FROM.trim() || 'MeSarva <auth@mesarva.com>',
+  emailUpdatesFrom: raw.EMAIL_UPDATES_FROM.trim() || 'MeSarva <hello@mesarva.com>',
+  emailReplyTo: raw.EMAIL_REPLY_TO.trim() || 'hello@mesarva.com',
+  publicAppUrl: (raw.PUBLIC_APP_URL.trim() || 'https://mesarva.com').replace(/\/+$/, ''),
   notices: Object.freeze({
     global: raw.NOTICE_GLOBAL.trim(),
     chat: raw.NOTICE_CHAT.trim(),

@@ -16,6 +16,30 @@ const userSchema = new mongoose.Schema(
     /** Missing for accounts that only ever sign in with Google. */
     passwordHash: { type: String, select: false },
     /**
+     * Legacy accounts created before email verification have `undefined` and
+     * are treated as verified. New email+password signups start as `false`
+     * when transactional email is configured, and flip to `true` once verified.
+     */
+    emailVerified: { type: Boolean, default: undefined },
+    /** Opt-in flag for occasional product updates (security codes always send). */
+    emailUpdates: { type: Boolean, default: true },
+    /**
+     * Salted hash of the active 6-digit verification or password-reset code.
+     * Stored inside the encrypted user envelope and never returned by toJSON.
+     */
+    emailCode: {
+      type: {
+        purpose: { type: String, enum: ['verify_email', 'reset_password'], required: true },
+        hash: { type: String, required: true },
+        salt: { type: String, required: true },
+        expiresAt: { type: Date, required: true },
+        sentAt: { type: Date, required: true },
+        attempts: { type: Number, default: 0 }
+      },
+      select: false,
+      default: undefined
+    },
+    /**
      * Google's stable user id (`sub`), absent for password-only accounts.
      * `default: undefined` matters: a `null` default would be written to every
      * document, and the unique index below would then see every password user
@@ -64,10 +88,11 @@ userSchema.statics.hashPassword = function hashPassword(plain) {
   return bcrypt.hash(plain, 10);
 };
 
-/** Never leak the hash, even if someone forgets `.select()`. */
+/** Never leak the hash or verification code, even if someone forgets `.select()`. */
 userSchema.set('toJSON', {
   transform: (_doc, ret) => {
     delete ret.passwordHash;
+    delete ret.emailCode;
     delete ret.__v;
     return ret;
   }

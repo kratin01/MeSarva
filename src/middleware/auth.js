@@ -18,6 +18,11 @@ export const requireAuth = asyncHandler(async (req, _res, next) => {
     throw ApiError.unauthorized('Session expired. Please sign in again.');
   }
 
+  // Reject any purpose-scoped token (for example email unsubscribe links).
+  if (!payload?.sub || payload.purpose) {
+    throw ApiError.unauthorized('Session expired. Please sign in again.');
+  }
+
   const user = await User.findById(payload.sub);
   if (!user) throw ApiError.unauthorized('Account no longer exists');
 
