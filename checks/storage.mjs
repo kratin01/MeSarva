@@ -83,6 +83,7 @@ try {
   const expenses = await import('../src/services/expenseService.js');
   const meals = await import('../src/services/healthService.js');
   const investments = await import('../src/services/investmentService.js');
+  const investmentPlans = await import('../src/services/investmentPlanService.js');
   const plans = await import('../src/services/subscriptionService.js');
   const custom = await import('../src/services/customAgentService.js');
   const settings = await import('../src/services/aiSettingsService.js');
@@ -106,7 +107,22 @@ try {
   assert.equal(nutrition.totals.calories, 300);
   assert.equal(nutrition.topFoods[0].name, secret);
   await Investment.updateOne({ user }, { $set: { symbol: 'ABC.NS' } });
+  const sipPlan = await investmentPlans.createPlan(user, {
+    name: secret,
+    instrument: secret,
+    type: 'sip',
+    amount: 5000,
+    frequency: 'monthly',
+    deductionDay: 5,
+    stepUpPercent: 10,
+    horizonMonths: 60
+  });
+  await investmentPlans.recordPlanInstalment(user, sipPlan._id, {
+    status: 'failed',
+    note: secret
+  });
   assert.equal((await investments.summariseInvestments(user)).total, 1500);
+  assert.equal((await investmentPlans.listPlans(user)).summary.monthlyCommitment, 5000);
   assert.equal((await Investment.findOne({ user })).symbol, 'ABC.NS');
   const plan = await plans.createSubscription(user, { name: secret, amount: 20 });
   await plans.createSubscription(user, { name: secret.toUpperCase(), amount: 30 });
@@ -150,7 +166,7 @@ try {
   const session = await login.json();
   assert.equal(session.user.passwordHash, undefined);
   const headers = { Authorization: 'Bearer ' + session.token };
-  for (const route of ['/auth/me', '/chat/conversations', '/expenses', '/dashboard', '/admin/overview']) {
+  for (const route of ['/auth/me', '/chat/conversations', '/expenses', '/investments/plans', '/dashboard', '/admin/overview']) {
     const response = await fetch(url + route, { headers });
     assert.equal(response.status, 200, route);
     assert.ok(!(await response.text()).includes('"sealed"'));

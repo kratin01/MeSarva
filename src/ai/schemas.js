@@ -9,6 +9,9 @@ import { z } from 'zod';
 import {
   MEAL_TYPES,
   INVESTMENT_TYPES,
+  INVESTMENT_STATUSES,
+  INVESTMENT_PLAN_FREQUENCIES,
+  INVESTMENT_PLAN_STATUSES,
   BODY_GOALS,
   RANGES,
   BILLING_CYCLES,
@@ -111,8 +114,54 @@ export const investmentDraftSchema = z.object({
     .transform((v) => v ?? null),
   /** Ticker if the model is confident; resolved from the name otherwise. */
   symbol: text(20),
+  /** Payment lifecycle. Defaults to `successful` for completed investments. */
+  status: z.enum(INVESTMENT_STATUSES).catch('successful'),
+  /** Optional recurring plan name when logged from chat so the agent links it. */
+  planName: text(140),
+  /** Scheduled deduction cycle date (`YYYY-MM-DD`) when tied to a plan. */
+  scheduledFor: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .or(z.literal(''))
+    .nullish()
+    .transform((v) => v ?? ''),
   note: text(300),
   date: isoDate
+});
+
+const optionalPlanInt = (min, max) =>
+  z.coerce
+    .number()
+    .int()
+    .min(min)
+    .max(max)
+    .nullish()
+    .transform((v) => (v == null ? null : v))
+    .catch(null);
+
+const stepUpSchema = z.coerce
+  .number()
+  .finite()
+  .min(0)
+  .max(100)
+  .nullish()
+  .transform((v) => v ?? 0)
+  .catch(0);
+
+/** A recurring investment plan (such as a monthly SIP) extracted from chat. */
+export const investmentPlanDraftSchema = z.object({
+  name: text(140),
+  instrument: text(140),
+  type: z.enum(INVESTMENT_TYPES).catch('sip'),
+  amount: money,
+  frequency: z.enum(INVESTMENT_PLAN_FREQUENCIES).catch('monthly'),
+  deductionDay: optionalPlanInt(1, 31),
+  stepUpPercent: stepUpSchema,
+  horizonMonths: optionalPlanInt(1, 600),
+  startedOn: isoDate,
+  status: z.enum(INVESTMENT_PLAN_STATUSES).catch('active'),
+  symbol: text(20),
+  note: text(300)
 });
 
 /**
@@ -217,6 +266,7 @@ export const planSchema = z.object({
   expenses: list(expenseDraftSchema),
   meals: list(mealDraftSchema),
   investments: list(investmentDraftSchema),
+  investmentPlans: list(investmentPlanDraftSchema),
   subscriptions: list(subscriptionDraftSchema),
   custom: list(customDraftSchema),
   profile: profileDraftSchema.nullish().transform((v) => v ?? {}),
@@ -242,21 +292,87 @@ export const mealInputSchema = mealDraftSchema.extend({
   items: z.array(foodItemDraftSchema.extend({ quantity: text(60) })).min(1)
 });
 
-export const investmentInputSchema = investmentDraftSchema.extend({
-  type: z.enum(INVESTMENT_TYPES).default('other'),
-  date: z.coerce.date().optional(),
-  /**
-   * Stricter than the AI path: a ticker typed into the form ends up in an
-   * outbound URL, so anything that is not ticker-shaped is a 400 rather than
-   * something to clean up later.
-   */
+const objectIdOrNull = z
+  .string()
+  .regex(/^[a-f0-9]{24}$/i, 'Invalid identifier')
+  .nullable()
+  .optional();
+
+export const investmentInputSchema = investmentDraftSchema
+  .omit({ planName: true })
+  .extend({
+    type: z.enum(INVESTMENT_TYPES).default('other'),
+    status: z.enum(INVESTMENT_STATUSES).default('successful'),
+    plan: objectIdOrNull,
+    scheduledFor: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/)
+      .or(z.literal(''))
+      .nullish()
+      .transform((v) => v ?? ''),
+    date: z.coerce.date().optional(),
+    /**
+     * Stricter than the AI path: a ticker typed into the form ends up in an
+     * outbound URL, so anything that is not ticker-shaped is a 400 rather than
+     * something to clean up later.
+     */
+    symbol: z
+      .string()
+      .max(20)
+      .regex(/^[A-Za-z0-9][A-Za-z0-9.\-&^=]*$/, 'That does not look like a ticker symbol')
+      .or(z.literal(''))
+      .nullish()
+      .transform((v) => v ?? '')
+  });
+
+export const investmentPlanInputSchema = z.object({
+  name: z.string().trim().min(1).max(140),
+  instrument: text(140),
+  type: z.enum(INVESTMENT_TYPES).default('sip'),
+  amount: z.coerce.number().finite().positive().max(100_000_000),
+  frequency: z.enum(INVESTMENT_PLAN_FREQUENCIES).default('monthly'),
+  deductionDay: z.coerce.number().int().min(1).max(31).optional(),
+  stepUpPercent: z.coerce.number().finite().min(0).max(100).default(0),
+  horizonMonths: z.coerce
+    .number()
+    .int()
+    .min(1)
+    .max(600)
+    .nullish()
+    .transform((v) => (v == null ? null : v)),
+  startedOn: z.coerce.date().optional(),
+  status: z.enum(INVESTMENT_PLAN_STATUSES).default('active'),
+  endedOn: z.coerce
+    .date()
+    .nullish()
+    .transform((v) => v ?? null),
   symbol: z
     .string()
     .max(20)
     .regex(/^[A-Za-z0-9][A-Za-z0-9.\-&^=]*$/, 'That does not look like a ticker symbol')
     .or(z.literal(''))
     .nullish()
-    .transform((v) => v ?? '')
+    .transform((v) => v ?? ''),
+  note: text(300)
+});
+
+export const investmentPlanUpdateSchema = investmentPlanInputSchema.partial();
+
+export const planInstalmentInputSchema = z.object({
+  status: z.enum(INVESTMENT_STATUSES).default('successful'),
+  amount: z.coerce.number().finite().positive().max(100_000_000).optional(),
+  scheduledFor: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
+  date: z.coerce.date().optional(),
+  quantity: z.coerce
+    .number()
+    .positive()
+    .max(10_000_000)
+    .nullish()
+    .transform((v) => v ?? null),
+  note: text(300)
 });
 
 export const subscriptionInputSchema = subscriptionDraftSchema.extend({

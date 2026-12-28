@@ -1,5 +1,5 @@
 import mongoose from '../storage/mongoose.js';
-import { INVESTMENT_TYPES, SOURCES } from '../config/constants.js';
+import { INVESTMENT_STATUSES, INVESTMENT_TYPES, SOURCES } from '../config/constants.js';
 
 const investmentSchema = new mongoose.Schema(
   {
@@ -16,6 +16,15 @@ const investmentSchema = new mongoose.Schema(
      * checked, so nobody has to know Yahoo's suffixes.
      */
     symbol: { type: String, trim: true, uppercase: true, maxlength: 20, default: '' },
+    /**
+     * Payment lifecycle. Legacy records without `status` are treated as
+     * `successful` so historical data keeps working without a migration.
+     */
+    status: { type: String, enum: INVESTMENT_STATUSES, default: 'successful' },
+    /** Linked recurring plan (e.g. a monthly SIP), or null for one-off entries. */
+    plan: { type: mongoose.Schema.Types.ObjectId, ref: 'InvestmentPlan', default: null },
+    /** Scheduled cycle key (`YYYY-MM-DD`) when created for a recurring plan deduction. */
+    scheduledFor: { type: String, trim: true, maxlength: 10, default: '' },
     note: { type: String, trim: true, maxlength: 300, default: '' },
     date: { type: Date, required: true, default: Date.now, index: true },
     source: { type: String, enum: SOURCES, default: 'manual' },

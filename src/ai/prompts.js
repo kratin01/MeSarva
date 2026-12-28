@@ -5,6 +5,8 @@ import {
   EXPENSE_CATEGORIES,
   MEAL_TYPES,
   INVESTMENT_TYPES,
+  INVESTMENT_STATUSES,
+  INVESTMENT_PLAN_FREQUENCIES,
   BILLING_CYCLES,
   SUBSCRIPTION_CATEGORIES
 } from '../config/constants.js';
@@ -126,7 +128,8 @@ Return exactly this shape:
   "intent": "record" | "query" | "clarify" | "chat" | "out_of_scope",
   "expenses": [ { "amount": number, "category": string, "merchant": string, "note": string, "date": "YYYY-MM-DD" } ],
   "meals": [ { "mealType": ${list(MEAL_TYPES)}, "items": [ { "name": string, "quantity": string, "calories": number, "protein": number, "carbs": number, "fat": number } ], "note": string, "date": "YYYY-MM-DD" } ],
-  "investments": [ { "amount": number, "type": ${list(INVESTMENT_TYPES)}, "instrument": string, "quantity": number|null, "symbol": string, "note": string, "date": "YYYY-MM-DD" } ],
+  "investments": [ { "amount": number, "type": ${list(INVESTMENT_TYPES)}, "instrument": string, "quantity": number|null, "symbol": string, "status": ${list(INVESTMENT_STATUSES)}, "planName": string, "scheduledFor": "YYYY-MM-DD", "note": string, "date": "YYYY-MM-DD" } ],
+  "investmentPlans": [ { "name": string, "instrument": string, "type": ${list(INVESTMENT_TYPES)}, "amount": number, "frequency": ${list(INVESTMENT_PLAN_FREQUENCIES)}, "deductionDay": number|null, "stepUpPercent": number, "horizonMonths": number|null, "startedOn": "YYYY-MM-DD", "note": string } ],
   "subscriptions": [ { "name": string, "amount": number, "cycle": ${list(BILLING_CYCLES)}, "category": ${list(SUBSCRIPTION_CATEGORIES)}, "note": string, "startedOn": "YYYY-MM-DD" } ],${customShape}
   "profile": { "monthlyBudget": number, "dailyCalorieGoal": number, "dailyProteinGoal": number, "heightCm": number, "weightKg": number, "bodyGoal": "lean" | "normal" | "bulky" },
   "question": { "domains": ["expense" | "health" | "investment" | "subscription"${customDomains}], "range": "today" | "week" | "month" | "last_month" | "year" | "all" | "YYYY-MM" | null, "category": string|null, "clearCategory": boolean, "continuation": boolean, "scope": "period" | "last_meal" | null, "referenceTurn": number|null, "keywords": string[], "clearKeywords": boolean, "amount": number|null, "sort": "recent" | "largest" | null, "text": string } | null,
@@ -314,6 +317,30 @@ Buying shares:
 8b. Leave "quantity" null for every other type. A SIP or a fund contribution is an amount.
 8c. Fill "symbol" only if the user actually said a ticker, such as "TCS.NS" or "AAPL".
     Never guess one from a company name. The server looks it up properly.
+
+Recurring investment plans (SIPs) and instalment statuses:
+8b1. When the user sets up, starts or describes an ongoing recurring investment plan (for example
+     "Start a 10000 monthly SIP in Parag Parikh Flexi Cap on the 5th with 10% yearly step-up for
+     10 years", "Set up a 5000 Nifty 50 SIP every month on the 10th for 5 years", or "I have a
+     15000 monthly SIP deducted on the 1st"), ALWAYS set intent to "record" and fill
+     "investmentPlans" (NEVER treat a concrete SIP setup request as general "chat").
+8b2. Convert years into "horizonMonths" (5 years = 60, 10 years = 120; leave null if no duration
+     was given). Put the day of month (1-31) in "deductionDay", annual step-up percentage in
+     "stepUpPercent" (0 if none), and default "frequency" to "monthly" and "type" to "sip".
+8b3. Only add a row to "investments" alongside "investmentPlans" when the user ALSO says a
+     payment already happened, is scheduled, is pending or failed (for example "Started a 10k SIP
+     and paid the first instalment today"). Setting up a recurring plan alone fills
+     "investmentPlans" with "investments": [].
+8b4. For every row in "investments", set "status" accurately:
+     - "successful" when the money was actually invested or deducted (the default).
+     - "scheduled" for an upcoming planned debit that has not been attempted yet.
+     - "pending" when a debit is processing or awaiting confirmation.
+     - "failed" when a SIP debit bounced or failed (do not omit it; record it with status "failed").
+     - "refunded" when a failed or reversed SIP amount was refunded back.
+     Put the plan or fund name in "planName" when the instalment belongs to a recurring plan.
+8b5. Questions about recurring SIP commitments, upcoming deductions, annual step-ups, investment
+     horizons, or pending/failed/refunded instalments are intent "query" with domains
+     ["investment"]. Only general definitions like "what is a SIP?" stay intent "chat".
 
 Subscriptions (recurring services, recorded once and never again):
 8n. A subscription is something that charges on repeat: Netflix, Spotify, a gym membership,

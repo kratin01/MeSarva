@@ -82,6 +82,15 @@ export const INVESTMENT_TYPES = [
   'other'
 ];
 
+/** Payment lifecycle for each investment instalment. Only `successful` counts in realised totals. */
+export const INVESTMENT_STATUSES = ['successful', 'scheduled', 'pending', 'failed', 'refunded'];
+
+/** How often a recurring investment plan (such as a SIP) deducts. */
+export const INVESTMENT_PLAN_FREQUENCIES = ['weekly', 'monthly', 'quarterly', 'yearly'];
+
+/** Lifecycle of a recurring investment plan. */
+export const INVESTMENT_PLAN_STATUSES = ['active', 'paused', 'completed', 'cancelled'];
+
 /** `custom` covers every user-defined agent, whatever they named it. */
 export const AGENTS = ['expense', 'health', 'investment', 'subscription', 'profile', 'custom'];
 

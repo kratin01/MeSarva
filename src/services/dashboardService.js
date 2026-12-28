@@ -17,6 +17,8 @@ import {
 import * as expenseService from './expenseService.js';
 import * as subscriptionService from './subscriptionService.js';
 import * as customAgentService from './customAgentService.js';
+import * as investmentService from './investmentService.js';
+import * as investmentPlanService from './investmentPlanService.js';
 import { pageInfo } from '../utils/paging.js';
 
 export const DASHBOARD_PERIODS = ['today', 'month'];
@@ -73,6 +75,7 @@ export async function getDashboard(user, period = 'today') {
     nutritionSeries,
     recent,
     investments,
+    investmentPlans,
     subscriptions,
     agents
   ] = await Promise.all([
@@ -85,6 +88,7 @@ export async function getDashboard(user, period = 'today') {
     recentActivity(userId, { limit: RECENT_LIMIT, offset: 0 }),
     // Investing is a monthly habit, so this card always shows the month.
     investedBetween(userId, startOfMonth(now), endOfMonth(now)),
+    investmentPlanService.listPlans(userId, { now }),
     subscriptionService.summariseSubscriptions(userId, now),
     agentStats(userId, window.id)
   ]);
@@ -115,7 +119,13 @@ export async function getDashboard(user, period = 'today') {
       dailyProteinAverage: loggedDays ? Math.round(nutrition.protein / loggedDays) : 0,
       series: nutritionSeries
     },
-    investments,
+    investments: {
+      ...investments,
+      recurringMonthly: Math.round(investmentPlans.summary.monthlyCommitment),
+      activePlans: investmentPlans.summary.activeCount,
+      upcomingCount: investmentPlans.summary.upcomingCount,
+      next: investmentPlans.summary.upcoming[0] ?? null
+    },
     subscriptions: {
       monthly: Math.round(subscriptions.monthly),
       activeCount: subscriptions.activeCount,
@@ -152,7 +162,13 @@ function countLoggedDays(series, from) {
 
 async function investedBetween(userId, from, to) {
   const [row] = await Investment.aggregate([
-    { $match: { user: userId, date: { $gte: from, $lte: to } } },
+    {
+      $match: {
+        user: userId,
+        date: { $gte: from, $lte: to },
+        ...investmentService.REALISED_INVESTMENT_FILTER
+      }
+    },
     { $group: { _id: null, total: { $sum: '$amount' }, count: { $sum: 1 } } }
   ]);
   return { total: row?.total ?? 0, count: row?.count ?? 0 };
@@ -291,7 +307,10 @@ async function recentActivity(userId, { limit = 8, offset = 0 } = {}) {
       id: String(i._id),
       kind: 'investment',
       title: i.instrument || labelise(i.type),
-      subtitle: labelise(i.type),
+      subtitle:
+        i.status && i.status !== 'successful'
+          ? `${labelise(i.type)} · ${labelise(i.status)}`
+          : labelise(i.type),
       amount: i.amount,
       date: i.date
     })),

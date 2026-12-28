@@ -1,15 +1,34 @@
 /** All investment reads and writes. */
 import { Investment } from '../models/Investment.js';
+import { InvestmentPlan } from '../models/InvestmentPlan.js';
 import { ApiError } from '../utils/ApiError.js';
 import { toObjectId } from '../utils/ids.js';
-import { resolveRange } from '../utils/dates.js';
+import { resolveRange, toMonthKey } from '../utils/dates.js';
 import { keywordFilter } from '../utils/search.js';
-import { QUANTITY_TYPES } from '../config/constants.js';
+import { INVESTMENT_STATUSES, QUANTITY_TYPES } from '../config/constants.js';
 import { getQuotes, resolveSymbol, isValidSymbol } from './marketService.js';
 
-const SEARCH_FIELDS = ['instrument', 'note', 'type'];
+const SEARCH_FIELDS = ['instrument', 'note', 'type', 'status'];
 
-export function createInvestment(userId, input, { source = 'manual', agentRun = null } = {}) {
+/**
+ * Legacy investments stored before payment lifecycle tracking have no `status`
+ * field and are treated as `successful` (realised). Scheduled, pending, failed
+ * and refunded instalments are excluded from realised investment totals.
+ */
+export const REALISED_INVESTMENT_FILTER = {
+  $or: [{ status: 'successful' }, { status: { $exists: false } }, { status: null }]
+};
+
+export const isRealisedInvestment = (row) => !row?.status || row.status === 'successful';
+
+export async function createInvestment(userId, input, { source = 'manual', agentRun = null } = {}) {
+  let planId = null;
+  if (input.plan) {
+    const owned = await InvestmentPlan.findOne({ _id: input.plan, user: userId }).lean();
+    if (!owned) throw ApiError.notFound('Investment plan not found');
+    planId = owned._id;
+  }
+
   return Investment.create({
     user: userId,
     amount: input.amount,
@@ -17,6 +36,9 @@ export function createInvestment(userId, input, { source = 'manual', agentRun = 
     instrument: input.instrument ?? '',
     quantity: input.quantity ?? null,
     symbol: input.symbol ?? '',
+    status: input.status ?? 'successful',
+    plan: planId,
+    scheduledFor: input.scheduledFor ?? '',
     note: input.note ?? '',
     date: input.date ?? new Date(),
     source,
@@ -30,7 +52,7 @@ export function createInvestments(userId, inputs, options) {
 
 export async function listInvestments(
   userId,
-  { range = 'year', type, keywords, amount, sort = 'recent', limit = 50, offset = 0 } = {}
+  { range = 'year', type, status, plan, keywords, amount, sort = 'recent', limit = 50, offset = 0 } = {}
 ) {
   const { from, to } = resolveRange(range);
   const filter = {
@@ -39,15 +61,30 @@ export async function listInvestments(
     ...keywordFilter(SEARCH_FIELDS, keywords)
   };
   if (type) filter.type = type;
+  if (plan) filter.plan = toObjectId(plan);
   if (amount) filter.amount = amount;
+  if (status && status !== 'all' && INVESTMENT_STATUSES.includes(status)) {
+    if (status === 'successful') {
+      filter.$and = [...(filter.$and ?? []), REALISED_INVESTMENT_FILTER];
+    } else {
+      filter.status = status;
+    }
+  }
   const order = sort === 'largest'
     ? { amount: -1, date: -1, _id: -1 }
     : { date: -1, createdAt: -1, _id: -1 };
 
-  const [items, total] = await Promise.all([
+  const [rawItems, total] = await Promise.all([
     Investment.find(filter).sort(order).skip(offset).limit(limit).lean(),
     Investment.countDocuments(filter)
   ]);
+
+  const items = rawItems.map((row) => ({
+    ...row,
+    status: row.status || 'successful',
+    plan: row.plan ?? null,
+    scheduledFor: row.scheduledFor ?? ''
+  }));
 
   return { items, total };
 }
@@ -62,6 +99,11 @@ export async function updateInvestment(userId, id, input) {
   const changes = Object.fromEntries(
     Object.entries(input).filter(([, value]) => value !== undefined)
   );
+  if (changes.plan) {
+    const owned = await InvestmentPlan.findOne({ _id: changes.plan, user: userId }).lean();
+    if (!owned) throw ApiError.notFound('Investment plan not found');
+    changes.plan = owned._id;
+  }
   const updated = await Investment.findOneAndUpdate(
     { _id: id, user: userId },
     { $set: changes },
@@ -85,7 +127,8 @@ export async function valueHoldings(userId, { range = 'all', currency = 'INR' } 
     user: userId,
     type: { $in: QUANTITY_TYPES },
     quantity: { $gt: 0 },
-    date: { $gte: from, $lte: to }
+    date: { $gte: from, $lte: to },
+    ...REALISED_INVESTMENT_FILTER
   })
     .sort({ date: -1 })
     .lean();
@@ -186,63 +229,81 @@ const emptyTotals = (currency) => ({
 
 const round = (n) => Math.round(n * 100) / 100;
 
-/** Contributed total, allocation by type and a month-by-month series. */
+/**
+ * Realised contributed total, allocation by type, month-by-month series, plus
+ * a separate `byStatus` breakdown so scheduled, pending, failed and refunded
+ * payments never distort realised totals while staying visible.
+ */
 export async function summariseInvestments(userId, range = 'year', { keywords, amount } = {}) {
   const { from, to, label } = resolveRange(range);
 
-  const [rows] = await Investment.aggregate([
-    {
-      $match: {
-        user: toObjectId(userId),
-        date: { $gte: from, $lte: to },
-        ...keywordFilter(SEARCH_FIELDS, keywords),
-        ...(amount ? { amount } : {})
-      }
-    },
-    {
-      $facet: {
-        total: [{ $group: { _id: null, amount: { $sum: '$amount' }, count: { $sum: 1 } } }],
-        byType: [
-          { $group: { _id: '$type', amount: { $sum: '$amount' }, count: { $sum: 1 } } },
-          { $sort: { amount: -1 } }
-        ],
-        byMonth: [
-          {
-            $group: {
-              _id: { $dateToString: { format: '%Y-%m', date: '$date' } },
-              amount: { $sum: '$amount' }
-            }
-          },
-          { $sort: { _id: 1 } }
-        ],
-        topInstruments: [
-          { $match: { instrument: { $ne: '' } } },
-          { $group: { _id: '$instrument', amount: { $sum: '$amount' } } },
-          { $sort: { amount: -1 } },
-          { $limit: 5 }
-        ]
-      }
+  const allRows = await Investment.find({
+    user: toObjectId(userId),
+    date: { $gte: from, $lte: to },
+    ...keywordFilter(SEARCH_FIELDS, keywords),
+    ...(amount ? { amount } : {})
+  }).lean();
+
+  const statusMap = new Map(INVESTMENT_STATUSES.map((s) => [s, { status: s, amount: 0, count: 0 }]));
+  const typeMap = new Map();
+  const monthMap = new Map();
+  const instrumentMap = new Map();
+  let total = 0;
+  let count = 0;
+
+  for (const row of allRows) {
+    const status = row.status || 'successful';
+    const amt = Number(row.amount) || 0;
+    const bucket = statusMap.get(status) ?? { status, amount: 0, count: 0 };
+    bucket.amount = round(bucket.amount + amt);
+    bucket.count += 1;
+    statusMap.set(status, bucket);
+
+    if (!isRealisedInvestment(row)) continue;
+
+    total = round(total + amt);
+    count += 1;
+
+    const t = typeMap.get(row.type) ?? { type: row.type, amount: 0, count: 0 };
+    t.amount = round(t.amount + amt);
+    t.count += 1;
+    typeMap.set(row.type, t);
+
+    const mKey = toMonthKey(row.date);
+    monthMap.set(mKey, round((monthMap.get(mKey) ?? 0) + amt));
+
+    if (row.instrument) {
+      instrumentMap.set(row.instrument, round((instrumentMap.get(row.instrument) ?? 0) + amt));
     }
-  ]);
+  }
 
   return {
     range: label,
     from,
     to,
-    total: rows.total?.[0]?.amount ?? 0,
-    count: rows.total?.[0]?.count ?? 0,
-    byType: (rows.byType ?? []).map((t) => ({ type: t._id, amount: t.amount, count: t.count })),
-    byMonth: (rows.byMonth ?? []).map((m) => ({ month: m._id, amount: m.amount })),
-    topInstruments: (rows.topInstruments ?? []).map((i) => ({
-      instrument: i._id,
-      amount: i.amount
-    }))
+    total,
+    count,
+    byType: [...typeMap.values()].sort((a, b) => b.amount - a.amount),
+    byMonth: [...monthMap.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([month, amt]) => ({ month, amount: amt })),
+    topInstruments: [...instrumentMap.entries()]
+      .sort(([, a], [, b]) => b - a)
+      .slice(0, 5)
+      .map(([instrument, amt]) => ({ instrument, amount: amt })),
+    byStatus: [...statusMap.values()]
   };
 }
 
 export async function totalBetween(userId, from, to) {
   const [row] = await Investment.aggregate([
-    { $match: { user: toObjectId(userId), date: { $gte: from, $lte: to } } },
+    {
+      $match: {
+        user: toObjectId(userId),
+        date: { $gte: from, $lte: to },
+        ...REALISED_INVESTMENT_FILTER
+      }
+    },
     { $group: { _id: null, amount: { $sum: '$amount' } } }
   ]);
   return row?.amount ?? 0;

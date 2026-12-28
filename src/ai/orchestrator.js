@@ -86,7 +86,14 @@ export async function handleMessage({ user, message, conversation }) {
 
     const context = { userId: user._id, agentRunId: run._id };
     const agentsUsed = [];
-    const created = { expenses: 0, meals: 0, investments: 0, subscriptions: 0, custom: 0 };
+    const created = {
+      expenses: 0,
+      meals: 0,
+      investments: 0,
+      investmentPlans: 0,
+      subscriptions: 0,
+      custom: 0
+    };
     let queryContext = null;
     let reply = '';
 
@@ -136,11 +143,15 @@ export async function handleMessage({ user, message, conversation }) {
             .then((r) => ({ agent: healthAgent, result: r }))
         );
       }
-      if (plan.investments.length) {
+      if (plan.investments.length || plan.investmentPlans.length) {
         agentsUsed.push('investment');
         jobs.push(
           investmentAgent
-            .run({ ...context, drafts: plan.investments })
+            .run({
+              ...context,
+              drafts: plan.investments,
+              planDrafts: plan.investmentPlans
+            })
             .then((r) => ({ agent: investmentAgent, result: r }))
         );
       }
@@ -176,11 +187,17 @@ export async function handleMessage({ user, message, conversation }) {
       for (const { agent, result } of outcomes) {
         // The profile agent changes settings rather than creating rows, so it
         // reports on `changed` instead.
-        const did = agent.name === 'profile' ? result.changed.length : result.created.length;
+        const did =
+          agent.name === 'profile'
+            ? result.changed.length
+            : result.created.length + (result.plansCreated?.length ?? 0);
         step(agent.name, agent.label, result.summary, did ? 'done' : 'skipped');
         if (agent.name === 'expense') created.expenses = result.created.length;
         if (agent.name === 'health') created.meals = result.created.length;
-        if (agent.name === 'investment') created.investments = result.created.length;
+        if (agent.name === 'investment') {
+          created.investments = result.created.length;
+          created.investmentPlans = result.plansCreated?.length ?? 0;
+        }
         if (agent.name === 'subscription') created.subscriptions = result.created.length;
         if (agent.name === 'custom') created.custom += result.created.length;
       }
@@ -189,6 +206,7 @@ export async function handleMessage({ user, message, conversation }) {
         created.expenses +
         created.meals +
         created.investments +
+        created.investmentPlans +
         created.subscriptions +
         created.custom +
         outcomes.filter(({ agent, result }) => agent.name === 'profile' && result.changed.length > 0).length;
@@ -259,7 +277,7 @@ function composeSaveReply(outcomes, currency) {
       if (result.changed.length) parts.push(result.summary);
       continue;
     }
-    if (!result.created.length) continue;
+    if (!result.created.length && !(result.plansCreated?.length)) continue;
 
     if (agent.name === 'expense') {
       parts.push(describeExpenses(result.created, currency));
@@ -276,7 +294,39 @@ function composeSaveReply(outcomes, currency) {
       );
     }
     if (agent.name === 'investment') {
-      parts.push(`Investment of ${money(result.total, currency)} recorded.`);
+      const plans = result.plansCreated ?? [];
+      if (plans.length) {
+        const planText = plans
+          .map((p) => {
+            const details = [
+              `${money(p.amount, currency)} ${p.frequency}`,
+              p.frequency !== 'weekly' && p.deductionDay ? `day ${p.deductionDay}` : '',
+              p.stepUpPercent ? `${p.stepUpPercent}% yearly step-up` : '',
+              p.horizonMonths
+                ? p.horizonMonths % 12 === 0
+                  ? `${p.horizonMonths / 12} yr horizon`
+                  : `${p.horizonMonths} mo horizon`
+                : ''
+            ].filter(Boolean);
+            return `${p.name} (${details.join(', ')})`;
+          })
+          .join('; ');
+        parts.push(`Recurring investment plan saved: ${planText}.`);
+      }
+      if (result.created.length) {
+        const nonRealised = result.created.filter((row) => row.status && row.status !== 'successful');
+        if (result.total > 0) {
+          parts.push(`Investment of ${money(result.total, currency)} recorded.`);
+        }
+        if (nonRealised.length) {
+          const detail = nonRealised
+            .map((row) => `${row.instrument || row.type} ${money(row.amount, currency)} (${row.status})`)
+            .join(', ');
+          parts.push(
+            `Logged payment status: ${detail}. Excluded from realised totals until marked successful.`
+          );
+        }
+      }
     }
     if (agent.name === 'subscription') {
       // The monthly figure, not the billed figure: "2400 a year" is easy to

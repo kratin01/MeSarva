@@ -107,6 +107,7 @@ test('insights fall back to the arithmetic checks when no AI is usable', async (
     mock.method(models[name], 'countDocuments', async () => 0);
   }
   mock.method(models.Subscription, 'find', empty);
+  mock.method(models.InvestmentPlan, 'find', empty);
   mock.method(models.CustomAgent, 'find', empty);
 
   const result = await getInsights(
@@ -151,6 +152,7 @@ test('empty dashboard periods skip the AI insight call and return rule checks im
     mock.method(models[name], 'countDocuments', async () => 0);
   }
   mock.method(models.Subscription, 'find', empty);
+  mock.method(models.InvestmentPlan, 'find', empty);
   mock.method(models.CustomAgent, 'find', empty);
 
   const result = await getInsights(

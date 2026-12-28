@@ -16,6 +16,7 @@ const fields = {
   expenses: tracker,
   meals: tracker,
   investments: tracker,
+  investmentplans: tracker,
   subscriptions: tracker,
   customagents: ['user'],
   customentries: [...tracker, 'agent'],

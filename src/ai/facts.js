@@ -8,6 +8,7 @@
 import * as expenseService from '../services/expenseService.js';
 import * as healthService from '../services/healthService.js';
 import * as investmentService from '../services/investmentService.js';
+import * as investmentPlanService from '../services/investmentPlanService.js';
 import * as subscriptionService from '../services/subscriptionService.js';
 import * as customAgentService from '../services/customAgentService.js';
 import { toDateKey } from '../utils/dates.js';
@@ -110,10 +111,12 @@ export async function collectFacts({
   }
 
   if (domains.includes('investment')) {
-    const [summary, rows] = await Promise.all([
+    const [summary, rows, planData] = await Promise.all([
       investmentService.summariseInvestments(userId, range, { keywords, amount }),
-      investmentService.listInvestments(userId, { range, keywords, amount, sort, limit: ROW_LIMIT })
+      investmentService.listInvestments(userId, { range, keywords, amount, sort, limit: ROW_LIMIT }),
+      investmentPlanService.listPlans(userId)
     ]);
+    const planNameById = new Map(planData.items.map((p) => [String(p._id), p.name]));
     facts.investments = {
       range: summary.range,
       ...searched,
@@ -121,12 +124,42 @@ export async function collectFacts({
       contributions: summary.count,
       byType: summary.byType,
       byMonth: summary.byMonth,
+      byStatus: summary.byStatus.filter((s) => s.count > 0),
+      recurringMonthlyCommitment: planData.summary.monthlyCommitment,
+      recurringYearlyCommitment: planData.summary.yearlyCommitment,
+      dueInNext30Days: planData.summary.dueInNext30Days,
+      upcomingDeductions: planData.summary.upcoming.map((u) => ({
+        plan: u.name,
+        amount: u.amount,
+        date: toDateKey(u.on),
+        inDays: u.inDays,
+        status: u.status
+      })),
+      plans: planData.items.map((p) => ({
+        name: p.name,
+        instrument: p.instrument,
+        type: p.type,
+        status: p.status,
+        amount: p.amount,
+        currentAmount: p.currentAmount,
+        frequency: p.frequency,
+        deductionDay: p.deductionDay,
+        stepUpPercent: p.stepUpPercent,
+        horizonMonths: p.horizonMonths,
+        monthlyEquivalent: p.monthlyEquivalent,
+        nextDeductionOn: p.nextDeductionOn ? toDateKey(p.nextDeductionOn) : null,
+        projectedTotal: p.projectedTotal,
+        progress: p.progress
+      })),
       items: rows.items.map((i) => ({
         date: toDateKey(i.date),
         type: i.type,
         instrument: i.instrument || '',
         amount: i.amount,
-        quantity: i.quantity ?? null
+        status: i.status || 'successful',
+        ...(i.plan ? { plan: planNameById.get(String(i.plan)) || '' } : {}),
+        quantity: i.quantity ?? null,
+        note: i.note || ''
       })),
       itemsShown: rows.items.length,
       itemsTotal: rows.total

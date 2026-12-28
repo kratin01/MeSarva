@@ -1,42 +1,103 @@
-/** Investment Agent — owns SIPs, mutual funds and every other contribution. */
-import { investmentDraftSchema } from '../schemas.js';
+/** Investment Agent — owns recurring plans (SIPs) and individual instalment records. */
+import { investmentDraftSchema, investmentPlanDraftSchema } from '../schemas.js';
 import * as investmentService from '../../services/investmentService.js';
+import * as investmentPlanService from '../../services/investmentPlanService.js';
 import { parseDraftDate } from './shared.js';
 
 export const investmentAgent = {
   name: 'investment',
   label: 'Investment Agent',
 
-  async run({ userId, drafts, agentRunId }) {
+  async run({ userId, drafts = [], planDrafts = [], agentRunId }) {
+    const validPlans = [];
+    const rejectedPlans = [];
+
+    for (const draft of planDrafts) {
+      const result = investmentPlanDraftSchema.safeParse(draft);
+      const label = (result.data?.name || result.data?.instrument || '').trim();
+      if (result.success && result.data.amount > 0 && label) {
+        validPlans.push({
+          ...result.data,
+          name: label,
+          instrument: (result.data.instrument || label).trim(),
+          startedOn: parseDraftDate(result.data.startedOn)
+        });
+      } else {
+        rejectedPlans.push(draft);
+      }
+    }
+
+    const plansCreated = [];
+    for (const planInput of validPlans) {
+      const saved = await investmentPlanService.upsertPlanFromChat(userId, planInput, {
+        agentRun: agentRunId
+      });
+      if (saved) plansCreated.push(saved);
+    }
+
     const valid = [];
     const rejected = [];
 
     for (const draft of drafts) {
       const result = investmentDraftSchema.safeParse(draft);
       if (result.success && result.data.amount > 0) {
-        valid.push({ ...result.data, date: parseDraftDate(result.data.date) });
+        const { planName, ...rest } = result.data;
+        const lookupName = planName || (rest.type === 'sip' ? rest.instrument : '');
+        const matched = lookupName
+          ? await investmentPlanService.findMatchingPlan(userId, lookupName)
+          : null;
+        valid.push({
+          ...rest,
+          plan: matched ? String(matched._id) : null,
+          date: parseDraftDate(rest.date)
+        });
       } else {
         rejected.push(draft);
       }
     }
 
-    if (valid.length === 0) {
-      return { created: [], rejected, summary: 'No valid investment found in the message.' };
+    if (valid.length === 0 && plansCreated.length === 0) {
+      return {
+        created: [],
+        plansCreated: [],
+        rejected: [...rejected, ...rejectedPlans],
+        total: 0,
+        summary: 'No valid investment or plan found in the message.'
+      };
     }
 
-    const created = await investmentService.createInvestments(userId, valid, {
-      source: 'chat',
-      agentRun: agentRunId
-    });
+    const created = valid.length
+      ? await investmentService.createInvestments(userId, valid, {
+          source: 'chat',
+          agentRun: agentRunId
+        })
+      : [];
 
-    const total = valid.reduce((sum, i) => sum + i.amount, 0);
-    const noun = created.length === 1 ? 'contribution' : 'contributions';
+    const realisedTotal = valid
+      .filter((item) => !item.status || item.status === 'successful')
+      .reduce((sum, item) => sum + item.amount, 0);
+
+    const parts = [];
+    if (plansCreated.length) {
+      parts.push(
+        `Saved ${plansCreated.length} recurring ${plansCreated.length === 1 ? 'plan' : 'plans'}.`
+      );
+    }
+    if (created.length) {
+      const noun = created.length === 1 ? 'entry' : 'entries';
+      parts.push(
+        realisedTotal > 0
+          ? `Recorded ${created.length} investment ${noun} (${realisedTotal} realised).`
+          : `Recorded ${created.length} investment ${noun}.`
+      );
+    }
 
     return {
       created,
-      rejected,
-      total,
-      summary: `Recorded ${created.length} ${noun} totalling ${total}.`
+      plansCreated,
+      rejected: [...rejected, ...rejectedPlans],
+      total: realisedTotal,
+      summary: parts.join(' ')
     };
   }
 };

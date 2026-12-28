@@ -14,6 +14,10 @@ import {
 } from '../models/index.js';
 import * as subscriptionService from './subscriptionService.js';
 import * as customAgentService from './customAgentService.js';
+import {
+  REALISED_INVESTMENT_FILTER,
+  isRealisedInvestment
+} from './investmentService.js';
 import { resolveForUser } from './aiSettingsService.js';
 import { writeReviewStory } from '../ai/agents/insightAgent.js';
 import { ApiError } from '../utils/ApiError.js';
@@ -63,7 +67,9 @@ export async function getMonthReview(user, monthKey, now = new Date()) {
         .lean(),
       previousBreakdown(userId, previous.from, previousTo),
       Meal.find({ user: userId, date: window }).select('date mealType items totals').lean(),
-      Investment.find({ user: userId, date: window }).select('amount type').lean(),
+      Investment.find({ user: userId, date: window, ...REALISED_INVESTMENT_FILTER })
+        .select('amount type status')
+        .lean(),
       monthSubscriptions(userId, from, until),
       agentSummaries(userId, month),
       AgentRun.countDocuments({ user: userId, createdAt: window })
@@ -382,8 +388,9 @@ function summariseFood(days, meals, user) {
 }
 
 function summariseInvesting(investments) {
-  const total = sum(investments, (row) => row.amount);
-  const byType = [...groupBy(investments, (row) => row.type).entries()]
+  const realised = investments.filter(isRealisedInvestment);
+  const total = sum(realised, (row) => row.amount);
+  const byType = [...groupBy(realised, (row) => row.type).entries()]
     .map(([type, rows]) => {
       const amount = round(sum(rows, (row) => row.amount));
       return { type, amount, count: rows.length, share: percent(amount, total) };
@@ -391,7 +398,7 @@ function summariseInvesting(investments) {
     .sort((a, b) => b.amount - a.amount);
   return {
     total: round(total),
-    count: investments.length,
+    count: realised.length,
     topType: byType[0]?.type ?? null,
     byType
   };
