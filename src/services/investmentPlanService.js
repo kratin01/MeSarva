@@ -16,6 +16,12 @@ import { keywordFilter } from '../utils/search.js';
 const DAY_MS = 86_400_000;
 const LOOKBACK_DUE_DAYS = 7;
 const UPCOMING_WINDOW_DAYS = 30;
+/**
+ * Minimum days between an already-recorded instalment and the next monthly
+ * auto-debit cycle (prevents e.g. an initial Dec 28 Groww SIP payment from
+ * immediately forecasting another debit 7 days later on Jan 4).
+ */
+const MIN_MONTHLY_CYCLE_GAP_DAYS = 21;
 const MAX_PROJECTION_CYCLES = 2600;
 const round = (n) => Math.round((n ?? 0) * 100) / 100;
 
@@ -59,12 +65,20 @@ export function monthlyEquivalent(plan, now = new Date()) {
 /** End date for a fixed-horizon plan (exclusive upper bound), or null if open-ended. */
 export function planEndsOn(plan) {
   if (!plan.horizonMonths) return null;
-  const start = startOfDay(plan.startedOn);
-  return addMonths(start, plan.horizonMonths);
+  const anchor = startOfDay(plan.firstDeductionOn || plan.startedOn);
+  return addMonths(anchor, plan.horizonMonths);
 }
 
-/** First scheduled deduction date on or after `plan.startedOn`. */
+/**
+ * First scheduled auto-debit date for a plan.
+ * Honours an explicit `firstDeductionOn` (such as Groww's 30-day initial gap);
+ * otherwise picks the first matching `deductionDay` on or after `startedOn`.
+ */
 export function firstCycleDate(plan) {
+  if (plan.firstDeductionOn) {
+    const first = startOfDay(plan.firstDeductionOn);
+    return new Date(first.getFullYear(), first.getMonth(), first.getDate(), 12, 0, 0, 0);
+  }
   const start = startOfDay(plan.startedOn);
   if (plan.frequency === 'weekly') {
     return new Date(start.getFullYear(), start.getMonth(), start.getDate(), 12, 0, 0, 0);
@@ -106,15 +120,23 @@ export function projectedHorizonTotal(plan) {
 
 /**
  * Finds the next unrecorded scheduled deduction for an active plan.
- * Looks up to `LOOKBACK_DUE_DAYS` before `now` so a recently due instalment
- * still surfaces as due until recorded, without surfacing years of old cycles.
+ *
+ * - Skips cycles already recorded (`recordedCycleKeys`) or explicitly skipped
+ *   (`plan.skippedCycles`).
+ * - For monthly plans, also skips a candidate cycle that falls fewer than
+ *   `MIN_MONTHLY_CYCLE_GAP_DAYS` after an already-recorded instalment's actual
+ *   payment date (handles Groww/broker initial 30-day mandate gaps automatically
+ *   when the user records their first payment on signup day).
+ * - Looks up to `LOOKBACK_DUE_DAYS` before `now` so a recently due instalment
+ *   still surfaces as due until recorded.
  */
-export function nextDeductionFor(plan, recordedCycleKeys, now = new Date()) {
+export function nextDeductionFor(plan, recordedCycleKeys, now = new Date(), settledDates = []) {
   if (plan.status !== 'active' || plan.endedOn) return null;
   const today = startOfDay(now);
   const floor = addDays(today, -LOOKBACK_DUE_DAYS);
   const end = planEndsOn(plan);
-  const day = plan.deductionDay ?? startOfDay(plan.startedOn).getDate();
+  const day = plan.deductionDay ?? startOfDay(plan.firstDeductionOn || plan.startedOn).getDate();
+  const skipped = new Set(plan.skippedCycles ?? []);
 
   let cursor = firstCycleDate(plan);
   let guard = 0;
@@ -123,7 +145,14 @@ export function nextDeductionFor(plan, recordedCycleKeys, now = new Date()) {
     const cursorDay = startOfDay(cursor);
     if (end && cursorDay >= end) return null;
     const key = toDateKey(cursor);
-    if (cursorDay >= floor && !recordedCycleKeys.has(key)) {
+    const tooCloseAfterPrior =
+      plan.frequency === 'monthly' &&
+      settledDates.some((d) => {
+        const diffDays = Math.round((cursorDay.getTime() - d.getTime()) / DAY_MS);
+        return diffDays >= 0 && diffDays < MIN_MONTHLY_CYCLE_GAP_DAYS;
+      });
+
+    if (cursorDay >= floor && !recordedCycleKeys.has(key) && !skipped.has(key) && !tooCloseAfterPrior) {
       const inDays = Math.round((cursorDay.getTime() - today.getTime()) / DAY_MS);
       return {
         date: cursor,
@@ -154,6 +183,7 @@ function remainingMonthsOf(endsOn, now) {
 export function describePlan(plan, linkedRows = [], now = new Date()) {
   const plain = typeof plan.toObject === 'function' ? plan.toObject() : { ...plan };
   const recordedCycleKeys = new Set();
+  const settledDates = [];
   const counts = {
     successful: 0,
     scheduled: 0,
@@ -170,11 +200,15 @@ export function describePlan(plan, linkedRows = [], now = new Date()) {
     const cycleKey = row.scheduledFor || toDateKey(row.date);
     // Any recorded non-scheduled row (or already-scheduled row) claims that cycle key.
     if (cycleKey) recordedCycleKeys.add(cycleKey);
+    // For monthly gap detection, track active/realised payment dates when not explicitly tied to an older scheduled cycle.
+    if (['successful', 'pending', 'scheduled'].includes(status) && row.date) {
+      settledDates.push(startOfDay(row.date));
+    }
   }
 
   const endsOn = planEndsOn(plain);
   const currentAmount = amountForCycle(plain, now);
-  const next = nextDeductionFor(plain, recordedCycleKeys, now);
+  const next = nextDeductionFor(plain, recordedCycleKeys, now, settledDates);
   const monthly = plain.status === 'active' ? monthlyEquivalent(plain, now) : 0;
 
   return {
@@ -205,7 +239,8 @@ export async function createPlan(userId, input, { source = 'manual', agentRun = 
   if (!name) throw ApiError.badRequest('Give the investment plan a name.');
 
   const startedOn = input.startedOn ? new Date(input.startedOn) : new Date();
-  const deductionDay = input.deductionDay ?? startedOn.getDate();
+  const firstDeductionOn = input.firstDeductionOn ? new Date(input.firstDeductionOn) : null;
+  const deductionDay = input.deductionDay ?? (firstDeductionOn ?? startedOn).getDate();
 
   const plan = await InvestmentPlan.create({
     user: userId,
@@ -219,6 +254,8 @@ export async function createPlan(userId, input, { source = 'manual', agentRun = 
     stepUpPercent: input.stepUpPercent ?? 0,
     horizonMonths: input.horizonMonths ?? null,
     startedOn,
+    firstDeductionOn,
+    skippedCycles: normaliseSkippedCycles(input.skippedCycles),
     status: input.status ?? 'active',
     endedOn:
       input.status === 'completed' || input.status === 'cancelled'
@@ -258,6 +295,9 @@ export async function upsertPlanFromChat(userId, input, { agentRun = null } = {}
     if (input.stepUpPercent != null) match.stepUpPercent = input.stepUpPercent;
     if (input.horizonMonths !== undefined) match.horizonMonths = input.horizonMonths;
     if (input.startedOn) match.startedOn = new Date(input.startedOn);
+    if (input.firstDeductionOn !== undefined) {
+      match.firstDeductionOn = input.firstDeductionOn ? new Date(input.firstDeductionOn) : null;
+    }
     if (input.note) match.note = input.note;
     await match.save();
     return describePlan(match, [], new Date());
@@ -372,6 +412,14 @@ export function summarisePlans(describedPlans, linkedInvestments = [], now = new
   };
 }
 
+function normaliseSkippedCycles(raw) {
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map((v) => String(v ?? '').trim()).filter((v) => /^\d{4}-\d{2}-\d{2}$/.test(v)))].slice(
+    0,
+    120
+  );
+}
+
 export async function updatePlan(userId, id, input) {
   const plan = await InvestmentPlan.findOne({ _id: id, user: userId });
   if (!plan) throw ApiError.notFound('Investment plan not found');
@@ -387,11 +435,19 @@ export async function updatePlan(userId, id, input) {
     'stepUpPercent',
     'horizonMonths',
     'startedOn',
+    'firstDeductionOn',
     'status',
     'endedOn',
     'note'
   ]) {
     if (input[key] !== undefined) plan[key] = input[key];
+  }
+
+  if (input.skippedCycles !== undefined) {
+    plan.skippedCycles = normaliseSkippedCycles(input.skippedCycles);
+  }
+  if (input.skipCycle && /^\d{4}-\d{2}-\d{2}$/.test(input.skipCycle)) {
+    plan.skippedCycles = normaliseSkippedCycles([...(plan.skippedCycles ?? []), input.skipCycle]);
   }
 
   if (input.status === 'active' || input.status === 'paused') {

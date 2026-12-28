@@ -20,7 +20,10 @@ export const investmentAgent = {
           ...result.data,
           name: label,
           instrument: (result.data.instrument || label).trim(),
-          startedOn: parseDraftDate(result.data.startedOn)
+          startedOn: parseDraftDate(result.data.startedOn),
+          firstDeductionOn: result.data.firstDeductionOn
+            ? parseDraftDate(result.data.firstDeductionOn)
+            : null
         });
       } else {
         rejectedPlans.push(draft);

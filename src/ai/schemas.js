@@ -159,6 +159,7 @@ export const investmentPlanDraftSchema = z.object({
   stepUpPercent: stepUpSchema,
   horizonMonths: optionalPlanInt(1, 600),
   startedOn: isoDate,
+  firstDeductionOn: isoDate,
   status: z.enum(INVESTMENT_PLAN_STATUSES).catch('active'),
   symbol: text(20),
   note: text(300)
@@ -341,6 +342,18 @@ export const investmentPlanInputSchema = z.object({
     .nullish()
     .transform((v) => (v == null ? null : v)),
   startedOn: z.coerce.date().optional(),
+  firstDeductionOn: z.coerce
+    .date()
+    .nullish()
+    .transform((v) => v ?? null),
+  skippedCycles: z
+    .array(z.string().regex(/^\d{4}-\d{2}-\d{2}$/))
+    .max(120)
+    .optional(),
+  skipCycle: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional(),
   status: z.enum(INVESTMENT_PLAN_STATUSES).default('active'),
   endedOn: z.coerce
     .date()

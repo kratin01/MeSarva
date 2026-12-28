@@ -31,6 +31,14 @@ const investmentPlanSchema = new mongoose.Schema(
     /** Planned horizon in months (1-600), or null for open-ended plans. */
     horizonMonths: { type: Number, min: 1, max: 600, default: null },
     startedOn: { type: Date, required: true, default: Date.now },
+    /**
+     * Explicit first recurring auto-debit date (e.g. after Groww/BSE's ~30-day
+     * mandate registration gap). When omitted, computed from `startedOn` +
+     * `deductionDay`.
+     */
+    firstDeductionOn: { type: Date, default: null },
+    /** Individual scheduled cycle dates (`YYYY-MM-DD`) intentionally skipped. */
+    skippedCycles: { type: [{ type: String, trim: true, maxlength: 10 }], default: [] },
     status: { type: String, enum: INVESTMENT_PLAN_STATUSES, default: 'active' },
     endedOn: { type: Date, default: null },
     note: { type: String, trim: true, maxlength: 300, default: '' },

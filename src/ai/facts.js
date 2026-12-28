@@ -144,6 +144,7 @@ export async function collectFacts({
         currentAmount: p.currentAmount,
         frequency: p.frequency,
         deductionDay: p.deductionDay,
+        firstDeductionOn: p.firstDeductionOn ? toDateKey(p.firstDeductionOn) : null,
         stepUpPercent: p.stepUpPercent,
         horizonMonths: p.horizonMonths,
         monthlyEquivalent: p.monthlyEquivalent,

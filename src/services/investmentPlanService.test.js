@@ -276,3 +276,70 @@ test('AI planner prompt, planSchema and investmentAgent handle recurring SIP pla
   assert.equal(createdInput.status, 'failed');
   assert.equal(createdInput.plan, planId);
 });
+
+test('handles Groww 30-day initial gap via firstDeductionOn, automatic 21-day gap guard and skippedCycles', () => {
+  const now = new Date(2026, 11, 28, 12, 0, 0); // 28 Dec 2026
+
+  // Plan A: existing ₹8,000 SIP due on 30 Dec 2026
+  const decPlan = {
+    _id: '000000000000000000000011',
+    name: 'Existing Nifty SIP',
+    instrument: 'UTI Nifty 50',
+    type: 'sip',
+    amount: 8000,
+    frequency: 'monthly',
+    deductionDay: 30,
+    stepUpPercent: 0,
+    horizonMonths: 60,
+    startedOn: new Date(2026, 5, 30, 12, 0, 0),
+    status: 'active',
+    endedOn: null
+  };
+
+  // Plan B (Case 1 — automatic gap guard): ₹10,000 Groww SIP started 28 Dec 2026 with deductionDay=4
+  // and first ₹10,000 instalment already paid on 28 Dec 2026 -> 4 Jan (7 days later) must be skipped!
+  const growwAutoPlan = {
+    _id: '000000000000000000000012',
+    name: 'Groww Flexi Cap SIP',
+    instrument: 'Parag Parikh Flexi Cap',
+    type: 'sip',
+    amount: 10000,
+    frequency: 'monthly',
+    deductionDay: 4,
+    stepUpPercent: 0,
+    horizonMonths: 120,
+    startedOn: new Date(2026, 11, 28, 12, 0, 0),
+    status: 'active',
+    endedOn: null
+  };
+
+  const describedDec = describePlan(decPlan, [], now);
+  const describedAuto = describePlan(
+    growwAutoPlan,
+    [{ _id: 'i1', plan: growwAutoPlan._id, amount: 10000, status: 'successful', date: new Date(2026, 11, 28, 12, 0, 0) }],
+    now
+  );
+  assert.equal(describedAuto.nextScheduledFor, '2027-02-04');
+  const summaryAuto = summarisePlans([describedDec, describedAuto], [], now);
+  // Only December's ₹8,000 falls in the next 30 days (not ₹18,000!)
+  assert.equal(summaryAuto.dueInNext30Days, 8000);
+  assert.equal(summaryAuto.upcomingCount, 1);
+
+  // Plan B (Case 2 — explicit firstDeductionOn = 2027-02-04 even with zero logged instalments yet)
+  const growwExplicit = describePlan(
+    { ...growwAutoPlan, firstDeductionOn: new Date(2027, 1, 4, 12, 0, 0) },
+    [],
+    now
+  );
+  assert.equal(growwExplicit.nextScheduledFor, '2027-02-04');
+  assert.equal(summarisePlans([describedDec, growwExplicit], [], now).dueInNext30Days, 8000);
+
+  // Plan B (Case 3 — skipping 2027-01-04 via skippedCycles)
+  const growwSkipped = describePlan(
+    { ...growwAutoPlan, skippedCycles: ['2027-01-04'] },
+    [],
+    now
+  );
+  assert.equal(growwSkipped.nextScheduledFor, '2027-02-04');
+  assert.equal(summarisePlans([describedDec, growwSkipped], [], now).dueInNext30Days, 8000);
+});
