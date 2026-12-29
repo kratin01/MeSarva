@@ -35,19 +35,20 @@ export const PROVIDER_CATALOG = {
     kind: 'gemini',
     label: 'Google Gemini',
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
-    // Google AI Studio meters Free Tier RPM/RPD per model, so failing over to
-    // flash-lite and 2.0-flash on 429 multiplies free daily headroom.
-    model: 'gemini-2.5-flash',
-    fallbacks: ['gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-flash-latest'],
+    // Google AI Studio meters Free Tier RPM/RPD per model, so failing over
+    // across live flash-lite variants on 429/503 multiplies free headroom.
+    model: 'gemini-3.5-flash-lite',
+    fallbacks: ['gemini-3.1-flash-lite', 'gemini-flash-lite-latest', 'gemini-flash-latest'],
     fallbackOnRateLimit: true,
     keyHelp: 'aistudio.google.com → Get API key',
     /** Gemini reads audio on the normal endpoint, so there is no separate model. */
     audio: {},
     suggested: [
-      { id: 'gemini-2.5-flash', note: 'Fast and steady, recommended' },
-      { id: 'gemini-2.5-flash-lite', note: 'Higher free daily quota, very fast' },
-      { id: 'gemini-flash-latest', note: 'Newest flash, slower and busier' },
-      { id: 'gemini-flash-lite-latest', note: 'Cheapest, but often overloaded' },
+      { id: 'gemini-3.5-flash-lite', note: 'Fast and steady, recommended' },
+      { id: 'gemini-3.1-flash-lite', note: 'Very fast, high free headroom' },
+      { id: 'gemini-flash-lite-latest', note: 'Latest lite alias' },
+      { id: 'gemini-3.5-flash', note: 'More capable, slower' },
+      { id: 'gemini-flash-latest', note: 'Latest flash alias, busier' },
       { id: 'gemini-pro-latest', note: 'Most capable, slowest' }
     ]
   },
@@ -66,10 +67,16 @@ export const PROVIDER_CATALOG = {
     kind: 'openai',
     label: 'Groq',
     baseUrl: 'https://api.groq.com/openai/v1',
-    model: 'llama-3.3-70b-versatile',
+    model: 'openai/gpt-oss-120b',
+    fallbacks: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+    fallbackOnRateLimit: true,
     keyHelp: 'console.groq.com → API keys',
     audio: { model: 'whisper-large-v3' },
-    suggested: [{ id: 'llama-3.3-70b-versatile', note: 'Very fast' }]
+    suggested: [
+      { id: 'openai/gpt-oss-120b', note: 'Strong and very fast, recommended' },
+      { id: 'qwen/qwen3.8-27b', note: 'Ultra fast, great JSON output' },
+      { id: 'openai/gpt-oss-20b', note: 'Lightweight and fast' }
+    ]
   },
   openrouter: {
     kind: 'openai',

@@ -529,27 +529,27 @@ test('gemini 429 fails over across per-model buckets, then to configured fallbac
   const urls = [];
   mock.method(globalThis, 'fetch', async (url) => {
     urls.push(url);
-    if (url.includes('gemini-2.5-flash:')) {
+    if (url.includes('gemini-3.5-flash-lite:')) {
       return { ok: false, status: 429, headers: new Headers({ 'retry-after': '1' }), text: async () => '{"error":{"message":"Quota exceeded"}}' };
     }
-    if (url.includes('gemini-2.5-flash-lite:')) {
+    if (url.includes('gemini-3.1-flash-lite:')) {
       return {
         ok: true,
         status: 200,
-        text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'from flash-lite' }] } }] })
+        text: async () => JSON.stringify({ candidates: [{ content: { parts: [{ text: 'from 3.1-flash-lite' }] } }] })
       };
     }
     throw new Error(`Unexpected url ${url}`);
   });
 
-  const gem = { ...resolveProviderConfig({ provider: 'gemini', apiKey: 'k', model: 'gemini-2.5-flash' }), _retryDelayMs: 1 };
+  const gem = { ...resolveProviderConfig({ provider: 'gemini', apiKey: 'k', model: 'gemini-3.5-flash-lite' }), _retryDelayMs: 1 };
   const reply1 = await askText({ config: gem, system: 'sys', user: 'hi', maxTokens: 100 });
-  assert.equal(reply1, 'from flash-lite');
+  assert.equal(reply1, 'from 3.1-flash-lite');
   assert.equal(urls.length, 2);
-  assert.match(urls[0], /gemini-2\.5-flash:/);
-  assert.match(urls[1], /gemini-2\.5-flash-lite:/);
+  assert.match(urls[0], /gemini-3\.5-flash-lite:/);
+  assert.match(urls[1], /gemini-3\.1-flash-lite:/);
 
-  // When all Gemini models hit 429, a shared fallback provider (e.g. Groq) takes over seamlessly.
+  // When all Gemini models hit 429 (or 404/timeout), a shared fallback provider (e.g. Groq) takes over seamlessly.
   const calls = [];
   mock.method(globalThis, 'fetch', async (url, req) => {
     calls.push({ url, model: req.body ? JSON.parse(req.body).model : '' });
@@ -563,7 +563,7 @@ test('gemini 429 fails over across per-model buckets, then to configured fallbac
     };
   });
 
-  const groqFallback = { ...resolveProviderConfig({ provider: 'groq', apiKey: 'gk', model: 'llama-3.3-70b-versatile' }), _retryDelayMs: 1 };
+  const groqFallback = { ...resolveProviderConfig({ provider: 'groq', apiKey: 'gk', model: 'openai/gpt-oss-120b' }), _retryDelayMs: 1 };
   const reply2 = await askText({
     config: { ...gem, fallbackConfigs: [groqFallback] },
     system: 'sys',
@@ -572,6 +572,28 @@ test('gemini 429 fails over across per-model buckets, then to configured fallbac
   });
   assert.equal(reply2, 'from groq fallback');
   assert.match(calls.at(-1).url, /api\.groq\.com/);
+  assert.equal(calls.at(-1).model, 'openai/gpt-oss-120b');
+
+  // A timeout on primary also fails over to the next model/fallback provider cleanly.
+  mock.method(globalThis, 'fetch', async (url) => {
+    if (url.includes('generativelanguage.googleapis.com')) {
+      const err = new Error('aborted');
+      err.name = 'AbortError';
+      throw err;
+    }
+    return {
+      ok: true,
+      status: 200,
+      text: async () => JSON.stringify({ choices: [{ message: { content: 'from groq after timeout' } }] })
+    };
+  });
+  const replyTimeout = await askText({
+    config: { ...gem, fallbackConfigs: [groqFallback] },
+    system: 'sys',
+    user: 'hi',
+    maxTokens: 100
+  });
+  assert.equal(replyTimeout, 'from groq after timeout');
 
   // OpenRouter :free model must only fall back to :free models, never paid ones.
   const routerModels = [];
@@ -593,7 +615,7 @@ test('gemini 429 fails over across per-model buckets, then to configured fallbac
 
   // Personal user keys must never inherit shared cross-provider fallbacks; shared defaults do.
   mock.method(AiSetting, 'findOne', () => ({
-    lean: async () => ({ provider: 'groq', key: encryptSecret('user-groq-key'), model: 'llama-3.3-70b-versatile' })
+    lean: async () => ({ provider: 'groq', key: encryptSecret('user-groq-key'), model: 'openai/gpt-oss-120b' })
   }));
   mock.method(GlobalAiSetting, 'findOne', () => ({ lean: async () => null }));
   const personal = await resolveForUser(userId);

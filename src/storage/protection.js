@@ -40,7 +40,7 @@ const failures = ['Timed out', 'Usage limit', 'Provider configuration', 'Invalid
 
 function failureGroup(error) {
   if (/time.?out|timed out/i.test(error)) return failures[0];
-  if (/quota|rate limit|429/i.test(error)) return failures[1];
+  if (/quota|rate limit|429|overloaded/i.test(error)) return failures[1];
   if (/api key|provider|model|credential/i.test(error)) return failures[2];
   if (/format|JSON/i.test(error)) return failures[3];
   return failures[4];

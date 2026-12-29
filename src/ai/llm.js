@@ -73,6 +73,7 @@ function candidateModels(config) {
  * the provider meters per model (Google Gemini Free Tier, OpenRouter).
  */
 function isModelProblem(error, config) {
+  if (error?.providerTimeout) return true;
   const status = error?.providerStatus;
   if (status === 503 || status === 404) return true;
   return status === 429 && Boolean(PROVIDER_CATALOG[config?.name]?.fallbackOnRateLimit);
@@ -80,8 +81,15 @@ function isModelProblem(error, config) {
 
 /** Worth trying a secondary shared fallback provider for. */
 function isProviderFallbackProblem(error) {
+  if (error?.providerTimeout) return true;
   const status = error?.providerStatus;
-  return status === 429 || status === 503 || status === 402 || (typeof status === 'number' && status >= 500);
+  return (
+    status === 429 ||
+    status === 503 ||
+    status === 402 ||
+    status === 404 ||
+    (typeof status === 'number' && status >= 500)
+  );
 }
 
 function backoffMs(error, config) {

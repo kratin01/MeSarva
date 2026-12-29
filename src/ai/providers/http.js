@@ -27,7 +27,9 @@ async function request(url, { method, headers, body, timeoutMs, providerLabel })
     text = await response.text();
   } catch (err) {
     if (err.name === 'AbortError') {
-      throw ApiError.unavailable(`${providerLabel} timed out. Try again in a moment.`);
+      const error = ApiError.unavailable(`${providerLabel} timed out. Try again in a moment.`);
+      error.providerTimeout = true;
+      throw error;
     }
     throw ApiError.unavailable(`Could not reach ${providerLabel}. Check the network or base URL.`);
   } finally {
