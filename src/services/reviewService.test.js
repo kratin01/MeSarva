@@ -138,13 +138,17 @@ test('a finished month keeps its story; a new one is written once and saved', as
   let saved;
   mock.method(models.DailyBrief, 'updateOne', async (filter, update) => { saved = { filter, update }; });
   let prompt;
+  let systemPrompt;
   let aiCalls = 0;
   mock.method(globalThis, 'fetch', async (_url, request) => {
     aiCalls += 1;
-    prompt = JSON.parse(request.body).contents[0].parts[0].text;
+    const parsedBody = JSON.parse(request.body);
+    systemPrompt = parsedBody.systemInstruction.parts[0].text;
+    prompt = parsedBody.contents[0].parts[0].text;
     const story = {
       persona: 'Quietly Consistent',
       headline: 'A calm month with one trip to the barber.',
+      roast: 'One expense all month: either you unlocked monk mode or lost your receipts.',
       highlights: [
         { title: 'One haircut', text: 'INR 250 on a haircut.' },
         { title: 'Two', text: 'Second.' },
@@ -165,10 +169,14 @@ test('a finished month keeps its story; a new one is written once and saved', as
   assert.equal(aiCalls, 1, 'two requests at once share one AI call');
   assert.equal(sameStory, story);
   assert.equal(story.persona, 'Quietly Consistent');
+  assert.match(story.roast, /monk mode/);
   assert.equal(story.highlights.length, 3);
+  assert.match(systemPrompt, /"roast": string/);
+  assert.match(systemPrompt, /lightly\s+roasting/i);
   assert.match(prompt, /"label":"September 2026"/);
   assert.match(prompt, /Hair cutting/);
   assert.equal(saved.filter.slot, 'review:2026-09');
+  assert.match(saved.update.$set.content.roast, /monk mode/);
 });
 
 test('an empty month is not written up', async () => {
@@ -233,6 +241,7 @@ test('the numbers story picks a persona and nudge from what stands out', () => {
     'You spent INR 26,391 across 109 transactions so far, 55% more than September at this point.'
   );
   assert.match(story.nudge, /You have used 132% of your INR 20,000 budget/);
+  assert.match(story.roast, /132%/);
   assert.deepEqual(story.highlights.map((item) => item.title), ['Your regular', 'Favourite food']);
   assert.doesNotMatch(JSON.stringify(story), /[\u2013\u2014]/);
 });

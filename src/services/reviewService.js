@@ -563,7 +563,24 @@ export function storyFromNumbers(review) {
               ? 'Tell the assistant what you eat next month, and your food will show up here too.'
               : 'Keep logging every day so next month\'s review is just as clear.';
 
-  return { persona, headline, highlights, nudge };
+  const roast =
+    money.budgetUsedPct > 100
+      ? `Your ${cash(money.budget)} budget was treated more like a polite suggestion at ${money.budgetUsedPct}%.`
+      : regular?.count >= 4
+        ? `${times(regular.count, 'visit')} to ${regular.merchant} for ${cash(regular.amount)}: at this point they should put your name on a chair.`
+        : money.weekendShare >= 45 && money.transactions >= 5
+          ? `${money.weekendShare}% of your spending happened on weekends. Your wallet clearly hates Saturdays.`
+          : money.transactions >= 5 && money.noSpendDays === 0
+            ? 'Not a single no-spend day all month. Your wallet deserves paid overtime.'
+            : food.favourite?.count >= 5
+              ? `${titleCase(food.favourite.name)} ${times(food.favourite.count, 'time')}: you found one food that worked and refused to negotiate.`
+              : money.longestNoSpend?.days >= 4
+                ? `${times(money.longestNoSpend.days, 'day')} straight without opening your wallet. Suspiciously responsible behaviour.`
+                : investing.total > 0 && money.total === 0
+                  ? 'All investing and zero logged spending. Either you achieved monk mode or forgot a few receipts.'
+                  : 'Steady, tidy and slightly too well behaved to roast properly.';
+
+  return { persona, headline, roast, highlights, nudge };
 }
 
 const sum = (rows, valueOf) => rows.reduce((total, row) => total + (valueOf(row) || 0), 0);

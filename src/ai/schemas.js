@@ -488,6 +488,7 @@ export const reviewStorySchema = z.object({
     .trim()
     .min(1)
     .transform((v) => v.slice(0, 360)),
+  roast: clampedText(280),
   highlights: list(reviewHighlightSchema).transform((items) =>
     items.filter((item) => item.title && item.text).slice(0, 3)
   ),

@@ -160,7 +160,7 @@ export async function writeReviewStory({ user, review, config }) {
     }),
     user: `Month data:\n${JSON.stringify(compactReviewForAi(review))}`,
     schema: reviewStorySchema,
-    temperature: 0.7,
+    temperature: 0.85,
     // Keep the base ask compact so credit-metered routers (like OpenRouter) do
     // not reject with 402; Gemini 2.5+ thinking models expand this in gemini.js.
     maxTokens: 1200
@@ -169,6 +169,7 @@ export async function writeReviewStory({ user, review, config }) {
   return {
     persona: story.persona,
     headline: story.headline,
+    roast: story.roast,
     highlights: story.highlights,
     nudge: story.nudge
   };
