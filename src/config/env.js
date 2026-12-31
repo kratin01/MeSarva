@@ -10,6 +10,8 @@ const schema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(5000),
   CLIENT_ORIGIN: z.string().default('http://localhost:5173'),
+  /** Capacitor Android (https://localhost) and iOS (capacitor://localhost) origins. */
+  MOBILE_ORIGINS: z.string().default('https://localhost,capacitor://localhost'),
 
   MONGODB_URI: z.string().min(1, 'MONGODB_URI is required'),
 
@@ -127,10 +129,16 @@ export const env = Object.freeze({
     prices: raw.NOTICE_PRICES.trim(),
     import: raw.NOTICE_IMPORT.trim()
   }),
-  /** CLIENT_ORIGIN may hold a comma separated list. */
-  allowedOrigins: raw.CLIENT_ORIGIN.split(',')
-    .map((o) => o.trim())
-    .filter(Boolean),
+  /** CLIENT_ORIGIN + MOBILE_ORIGINS may hold comma separated lists. */
+  allowedOrigins: [
+    ...new Set(
+      [raw.CLIENT_ORIGIN, raw.MOBILE_ORIGINS]
+        .join(',')
+        .split(',')
+        .map((o) => o.trim())
+        .filter(Boolean)
+    )
+  ],
   /** Lowercased, because email comparison is case-insensitive in practice. */
   adminEmails: raw.ADMIN_EMAILS.split(',')
     .map((e) => e.trim().toLowerCase())
